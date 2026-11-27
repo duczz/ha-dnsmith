@@ -1,0 +1,4 @@
+# Textdateien liegen auch im Arbeitsverzeichnis mit LF, unabhängig von
+# core.autocrlf. tools/gen_docs.py und tools/manifest_merge.py schreiben LF; ein
+# CRLF-Checkout zeigt erzeugte Dateien sonst ohne Inhaltsänderung als geändert.
+* text=auto eol=lf
