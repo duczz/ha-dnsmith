@@ -505,6 +505,19 @@ class TestManifestProperties(ManifestTestCase):
                 self.assertEqual(rules.get("min"), low)
                 self.assertEqual(rules.get("max"), high)
 
+    def test_ttl_capability_matches_a_ttl_field(self):
+        """capabilities.ttl is what the provider page shows as "TTL einstellbar".
+
+        A manifest that offers a TTL field but says ttl: false tells the user
+        on the docs page that the TTL cannot be set, while the form asks for
+        one. The other way round promises a field that is not there.
+        """
+        for identifier, manifest in self.manifests.items():
+            with self.subTest(provider=identifier):
+                has_field = any(field["id"] == "ttl" for field in manifest["fields"])
+                claims = bool((manifest.get("capabilities") or {}).get("ttl"))
+                self.assertEqual(claims, has_field)
+
     def test_no_placeholder_merely_restates_its_field(self):
         """A placeholder reading "username" under a label reading "Benutzername".
 

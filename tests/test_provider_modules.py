@@ -1,6 +1,6 @@
 """The providers that could not stay data, and why.
 
-Ten of sixty-four need a module. Each of these tests names the reason in its own
+Eleven of sixty-five need a module. Each of these tests names the reason in its own
 docstring, because "this one has a module" is only defensible as long as the
 reason is written down and still true — a module whose reason has evaporated
 should go back to being a manifest.

@@ -31,7 +31,7 @@ Hub** — einmal installieren, Anbieter aus einer Liste wählen, Zugangsdaten
 eintragen, fertig. Beliebig viele Einträge über beliebig viele Anbieter, alles
 über die Oberfläche, keine YAML-Datei.
 
-> **Stand:** läuft, der Katalog umfasst 64 Anbieter. Auf
+> **Stand:** läuft, der Katalog umfasst 65 Anbieter. Auf
 > echter Hardware erprobt sind die einfachen Anbieter; die Signatur- und
 > Zwei-Schritt-APIs sind gegen aufgezeichnete Antworten getestet, nicht gegen
 > echte Konten.
@@ -40,17 +40,19 @@ eintragen, fertig. Beliebig viele Einträge über beliebig viele Anbieter, alles
 
 ## ✨ Funktionen
 
-- **🗂️ 64 Anbieter** – von DuckDNS und Dynu bis Cloudflare, Route 53, Google
+- **🗂️ 65 Anbieter** – von DuckDNS und Dynu bis Cloudflare, Route 53, Google
   Cloud DNS und Aliyun. Je eine erzeugte Anbieterseite unter
   [`docs/providers/`](docs/providers/).
-- **🧩 Zwei generische Einträge** – **Generisches DynDNS2** für jeden Dienst,
-  der das klassische Protokoll spricht, und ein **eigener HTTP-Provider**, bei
+- **🧩 Drei generische Einträge** – **Generisches DynDNS2** für jeden Dienst,
+  der das klassische Protokoll spricht, ein **eigener HTTP-Provider**, bei
   dem Methode, Authentifizierung, Parameternamen und Erfolgskriterium frei
-  einstellbar sind. Damit lässt sich auch anbinden, was nicht in der Liste steht.
+  einstellbar sind, und **RFC 2136** („nsupdate“) für einen selbst betriebenen
+  DNS-Server wie BIND, PowerDNS, Knot oder Technitium. Damit lässt sich auch
+  anbinden, was nicht in der Liste steht.
 - **📄 Ein Anbieter ist eine Datei, kein Programm** – was ein Dienst technisch
   verlangt, steht als Daten in einem Manifest. Daraus entstehen das Formular in
   der Oberfläche, die Anbieterseite in der Dokumentation und der Aufruf selbst.
-  54 der 64 Anbieter brauchen keine Zeile Python.
+  54 der 65 Anbieter brauchen keine Zeile Python.
 - **🌐 IPv4 und IPv6 gleichberechtigt** – ein Eintrag pflegt A, AAAA oder
   beides. Bei anbieterseitig getrennten Aufrufen erfolgt je Adressfamilie einer.
 - **📡 Vier IP-Quellen je Adressfamilie** – automatisch übers Internet, **aus
@@ -70,6 +72,8 @@ eintragen, fertig. Beliebig viele Einträge über beliebig viele Anbieter, alles
   Ingress-Gateway, nicht anderen Apps.
 - **🛡️ Kein Sprungbrett ins Heimnetz** – jede vom Nutzer angegebene Adresse
   wird vor dem Aufruf aufgelöst und geprüft; Weiterleitungen werden nicht verfolgt.
+  Einzige Ausnahme ist der Eintrag RFC 2136 für einen eigenen DNS-Server im
+  Heimnetz (Details im Sicherheitsabschnitt weiter unten).
 
 ---
 
@@ -144,18 +148,20 @@ request:
 
 Das ist der vollständige Dynu-Anbieter. Kein Python dazu.
 
-Zehn der 64 brauchen ein Modul, weil ihre API etwas verlangt, das sich nicht
+Elf der 65 brauchen ein Modul, weil ihre API etwas verlangt, das sich nicht
 als ein Aufruf hinschreiben lässt — eine Sitzung, eine Signatur, ein Warten auf
-eine Aktion. Warum, steht jeweils im Kopf des Moduls; ein Modul ohne gültigen
+eine Aktion. RFC 2136 ist der Sonderfall: kein HTTP, sondern ein signiertes
+DNS-Paket. Warum, steht jeweils im Kopf des Moduls; ein Modul ohne gültigen
 Grund gehört zurück ins Manifest.
 
 Auch zwei Schritte bleiben Daten: `lookup:` bindet Zone- und Record-IDs, bevor
 `request:` schreibt. Das ist der Unterschied zwischen einem Projekt mit zwanzig
-fast gleichen Modulen und einem mit zehn verschiedenen.
+fast gleichen Modulen und einem mit elf verschiedenen.
 
-Genau eine Abhängigkeit geht auf einen einzelnen Anbieter zurück:
+Zwei Abhängigkeiten gehen auf einen einzelnen Anbieter zurück:
 `cryptography`, weil Google Cloud DNS einen RS256-signierten JWT verlangt und
-RSA nicht in der Standardbibliothek steht. Route 53 und Aliyun signieren mit
+RSA nicht in der Standardbibliothek steht, und `dnspython` für RFC 2136
+(DNS-Paket und TSIG-Signatur). Route 53 und Aliyun signieren mit
 `hmac` und `hashlib` und brauchen nichts.
 
 ---
@@ -166,7 +172,11 @@ Zugangsdaten liegen getrennt von der Konfiguration, erscheinen in keiner
 Antwort der Oberfläche und in keinem Protokoll, und sind im Export
 standardmäßig nicht enthalten. Kein `host_network`, kein `privileged`, kein
 veröffentlichter Port, eigenes AppArmor-Profil. Keine vom Nutzer angegebene
-Adresse darf ins lokale Netz zeigen.
+Adresse darf ins lokale Netz zeigen — mit genau einer Ausnahme: der Eintrag
+**RFC 2136** spricht mit einem DNS-Server, der fast immer im eigenen Netz steht,
+und darf deshalb private Adressen erreichen (Loopback, Link-Local, Multicast
+und reservierte Bereiche bleiben gesperrt). Die Ausnahme gilt nur für diesen
+einen Codepfad; jeder andere Anbieter hat weiterhin die strenge Prüfung.
 
 Wo was liegt, warum nichts verschlüsselt ist und was das für Sicherungen
 bedeutet: [Handbuch → Zugangsdaten](dnsmith/DOCS.md#zugangsdaten).

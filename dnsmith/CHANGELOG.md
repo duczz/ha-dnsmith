@@ -2,6 +2,22 @@
 
 Alle nennenswerten Änderungen an diesem Projekt werden hier festgehalten.
 
+## [Unveröffentlicht]
+
+### Neu
+- **Eigener DNS-Server (RFC 2136, „nsupdate“):** Ein neuer Eintrag aktualisiert
+  A und AAAA direkt auf einem selbst betriebenen autoritativen Server wie
+  BIND, PowerDNS, Knot oder Technitium. Anmeldung über einen TSIG-Schlüssel
+  (Schlüsselname, Algorithmus, Geheimnis), Übertragung per TCP oder UDP.
+  Das Update ersetzt den Eintrag in einem einzigen Paket.
+
+### Sicherheit
+- **Neue, begrenzte Ausnahme vom Schutz vor Adressen im lokalen Netz:** Der
+  Eintrag „Eigener DNS-Server (RFC 2136)“ darf private Adressen erreichen,
+  weil ein eigener DNS-Server dort steht. Das Formular weist darauf hin.
+  Loopback, Link-Local, Multicast und reservierte Bereiche bleiben gesperrt;
+  für alle anderen Anbieter gilt die strenge Prüfung unverändert.
+
 ## [0.1.5] - 2026-11-02
 
 ### Verbessert

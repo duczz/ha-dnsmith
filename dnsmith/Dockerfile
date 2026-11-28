@@ -39,7 +39,7 @@ COPY hub/requirements.txt /app/requirements.txt
 RUN set -eux; \
     python3 -m pip install --no-cache-dir --break-system-packages -r /app/requirements.txt \
       || python3 -m pip install --no-cache-dir -r /app/requirements.txt; \
-    python3 -c 'import starlette, uvicorn, httpx, pydantic, yaml, cryptography; print("hub dependencies present")'
+    python3 -c 'import starlette, uvicorn, httpx, pydantic, yaml, cryptography, dns.update, dns.tsig; print("hub dependencies present")'
 
 # Cosmetic only, and allowed to fail.
 RUN find /usr/lib/python3*/site-packages -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true

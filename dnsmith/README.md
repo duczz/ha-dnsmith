@@ -2,7 +2,7 @@
 <img src="https://raw.githubusercontent.com/duczz/ha-dnsmith/main/dnsmith/logo.png" width="360" alt="DNSmith">
 </p>
 
-**Dynamic DNS für 64 Anbieter — zentral in Home Assistant, ohne YAML.**
+**Dynamic DNS für 65 Anbieter — zentral in Home Assistant, ohne YAML.**
 
 Dein Anschluss bekommt regelmäßig eine neue IP-Adresse, deine Domains sollen
 trotzdem auf ihn zeigen. Statt pro Anbieter ein eigenes Werkzeug zu pflegen,
@@ -11,9 +11,10 @@ Zugangsdaten eintragen, fertig.
 
 ## Was du bekommst
 
-- **64 Anbieter** — von DuckDNS und Dynu bis Cloudflare, Route 53 und Hetzner.
-  Dazu ein generischer DynDNS2-Eintrag und ein frei konfigurierbarer
-  HTTP-Provider für alles, was nicht in der Liste steht.
+- **65 Anbieter** — von DuckDNS und Dynu bis Cloudflare, Route 53 und Hetzner.
+  Dazu ein generischer DynDNS2-Eintrag, ein frei konfigurierbarer
+  HTTP-Provider und RFC 2136 für einen eigenen DNS-Server, für alles, was
+  nicht in der Liste steht.
 - **IPv4 und IPv6 gleichberechtigt** — ein Eintrag pflegt A, AAAA oder beides.
 - **Vier Quellen für die IP-Adresse**, je Adressfamilie einstellbar: automatisch
   übers Internet, aus einer Home-Assistant-Entität (der Regelfall bei DS-Lite),
