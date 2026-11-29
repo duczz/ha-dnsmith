@@ -117,6 +117,13 @@ def explain(
 
     code = str(error.get("code", "unknown"))
     headline, checks = MESSAGES.get(code, MESSAGES["unknown"])
+    # A module's own wording for its own failure wins over the generic one
+    # (AdapterError explains when). The code stays, so retries and the
+    # overview treat the failure exactly as before.
+    if error.get("headline"):
+        headline = str(error["headline"])
+    if isinstance(error.get("checks"), list):
+        checks = [str(check) for check in error["checks"]]
 
     explained = {
         "code": code,

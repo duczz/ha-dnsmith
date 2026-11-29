@@ -2,7 +2,7 @@
 
 # Anbieter
 
-DNSmith kennt 64 Anbieter: 62 anbieterspezifische und 2 generische Einträge, die alles abdecken, was hier nicht eigens aufgeführt ist.
+DNSmith kennt 65 Anbieter: 62 anbieterspezifische und 3 generische Einträge, die alles abdecken, was hier nicht eigens aufgeführt ist.
 
 Diese Seiten werden aus `dnsmith/providers/*.yaml` erzeugt — derselben Quelle, aus der die Oberfläche ihre Formulare baut. Sie können deshalb nicht auseinanderlaufen.
 
@@ -30,6 +30,7 @@ Diese Seiten werden aus `dnsmith/providers/*.yaml` erzeugt — derselben Quelle,
 | [Dynu](dynu.md) | kommerziell, kostenlos, DynDNS2 | ja | Passwort oder IP-Update-Passwort |
 | [dynv6](dynv6.md) | kostenlos, IPv6-orientiert, deutschsprachig | ja | HTTP-Token |
 | [easyDNS](easydns.md) | DNS-Anbieter, Registrar | ja | Dynamic Token |
+| [Eigener DNS-Server (RFC 2136)](rfc2136.md) | DNS-Anbieter, generisch | ja | Geheimnis |
 | [Eigener HTTP-Provider](custom_http.md) | generisch | ja | Passwort, Token, Wert des Query-Parameters |
 | [FreeDNS](freedns.md) | kostenlos | ja | Update-Token |
 | [freemyip.com](freemyip.md) | kostenlos, IPv6-orientiert | ja | Token |

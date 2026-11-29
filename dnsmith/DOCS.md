@@ -18,13 +18,17 @@ Es gibt keine YAML-Konfiguration. Alles läuft über die Oberfläche.
 
 ## Was DNSmith unterstützt
 
-64 Anbieter sind in DNSmith hinterlegt, alle mit eigenem Formular. Dazu
-kommen zwei generische Einträge für alles, was nicht eigens aufgeführt ist:
+65 Anbieter sind in DNSmith hinterlegt, alle mit eigenem Formular. Dazu
+kommen drei generische Einträge für alles, was nicht eigens aufgeführt ist:
 
 - **Generisches DynDNS2** für jeden Dienst, der das klassische Protokoll
   spricht — Update-URL, Benutzername, Passwort.
 - **Eigener HTTP-Provider** für alles Übrige: Methode, Authentifizierung,
   Parameternamen und Erfolgskriterium sind frei einstellbar.
+- **Eigener DNS-Server (RFC 2136)** für einen selbst betriebenen autoritativen
+  Server (BIND, PowerDNS, Knot, Technitium): DNSmith sendet ein mit TSIG
+  signiertes Update. Der Server braucht eine Zone mit erlaubten dynamischen
+  Updates, einen TSIG-Schlüssel und eine Adresse, die DNSmith erreicht.
 
 Damit lässt sich praktisch jeder Anbieter anbinden, auch wenn er nicht in der
 Liste steht.
@@ -128,6 +132,13 @@ verschlüsselten Backups von Home Assistant.
   abgewiesen, auch wenn sie den Port kennen
 - keine vom Nutzer angegebene URL darf ins lokale Netz zeigen:
   jede aufgelöste Adresse wird geprüft, Weiterleitungen werden nicht verfolgt
+- **Einzige Ausnahme: der Eintrag „Eigener DNS-Server (RFC 2136)“.** Er
+  spricht mit einem DNS-Server, der fast immer im eigenen Netz steht, und darf
+  deshalb private Adressen (192.168.x.x, 10.x.x.x, 172.16–31.x.x, 100.64.x.x)
+  erreichen. Loopback, Link-Local, Multicast und reservierte Bereiche bleiben
+  gesperrt, jede aufgelöste Adresse wird geprüft. Die Ausnahme gilt nur für
+  diesen einen Codepfad, nicht für andere Anbieter. Trage dort nur einen
+  Server ein, dem du vertraust.
 
 ## Aufbau
 
