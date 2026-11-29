@@ -2,7 +2,7 @@
 
 Alle nennenswerten Änderungen an diesem Projekt werden hier festgehalten.
 
-## [Unveröffentlicht]
+## [0.1.6] - 2026-11-29
 
 ### Neu
 - **Eigener DNS-Server (RFC 2136, „nsupdate“):** Ein neuer Eintrag aktualisiert
