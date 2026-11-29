@@ -9,7 +9,10 @@ Alle nennenswerten Änderungen an diesem Projekt werden hier festgehalten.
   A und AAAA direkt auf einem selbst betriebenen autoritativen Server wie
   BIND, PowerDNS, Knot oder Technitium. Anmeldung über einen TSIG-Schlüssel
   (Schlüsselname, Algorithmus, Geheimnis), Übertragung per TCP oder UDP.
-  Das Update ersetzt den Eintrag in einem einzigen Paket.
+  Das Update ersetzt den Eintrag in einem einzigen Paket. „Angaben prüfen“
+  zeigt schon vor dem Speichern, ob die Serveradresse zulässig ist und der
+  Name sich auflösen lässt, ohne ein Update zu senden. Ist der Server nicht
+  erreichbar, nennen die Meldungen, was am eigenen Server zu prüfen ist.
 
 ### Sicherheit
 - **Neue, begrenzte Ausnahme vom Schutz vor Adressen im lokalen Netz:** Der

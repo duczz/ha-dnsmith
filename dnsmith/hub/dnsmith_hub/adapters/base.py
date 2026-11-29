@@ -94,18 +94,31 @@ class PublicIP:
 
 class AdapterError(Exception):
     """An adapter could not do its job. `code` classifies the failure; errors.explain()
-    gives known codes German text and treats any other as unknown."""
+    gives known codes German text and treats any other as unknown.
 
-    def __init__(self, code: str, message: str, *, detail: str | None = None) -> None:
+    `headline` and `checks` replace that text when the generic one would point
+    the wrong way. The codes are written for a provider on the internet ("Ist
+    der Dienst des Anbieters gerade gestört?"); a module that talks to the
+    user's own server knows better what to check. Both are fixed sentences in
+    the module, never text from a response."""
+
+    def __init__(self, code: str, message: str, *, detail: str | None = None,
+                 headline: str | None = None, checks: list[str] | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.detail = detail
+        self.headline = headline
+        self.checks = checks
 
     def as_dict(self) -> dict[str, Any]:
-        payload = {"code": self.code, "summary": self.message}
+        payload: dict[str, Any] = {"code": self.code, "summary": self.message}
         if self.detail:
             payload["detail"] = self.detail
+        if self.headline:
+            payload["headline"] = self.headline
+        if self.checks is not None:
+            payload["checks"] = list(self.checks)
         return payload
 
 

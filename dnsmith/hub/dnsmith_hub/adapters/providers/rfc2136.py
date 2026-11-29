@@ -64,6 +64,41 @@ _METADATA = frozenset({
 
 _THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
 
+# What to tell the user instead of errors.MESSAGES. Those are written for a
+# provider on the internet ("Ist der Dienst des Anbieters gerade gestört?");
+# here the server is the user's own, and what goes wrong is its address, its
+# port, or whether it runs at all.
+_NOT_ALLOWED = (
+    "Diese Serveradresse kann DNSmith nicht verwenden.",
+    [
+        "DNSmith läuft in einem eigenen Container: 127.0.0.1 und localhost sind der "
+        "Container selbst, nicht der Rechner mit dem DNS-Server.",
+        "Die Adresse des DNS-Servers im Heimnetz eintragen, zum Beispiel 192.168.1.10.",
+    ],
+)
+_UNRESOLVED = (
+    "Der Name des DNS-Servers ließ sich nicht auflösen.",
+    [
+        "Stimmt die Schreibweise?",
+        "Ist der Name im Heimnetz bekannt? Sonst die IP-Adresse des Servers eintragen.",
+    ],
+)
+_UNREACHABLE = (
+    "Der DNS-Server war nicht erreichbar.",
+    [
+        "Läuft der DNS-Server, und ist die Adresse richtig?",
+        "Stimmen Port und Transport (TCP oder UDP)?",
+        "Lässt eine Firewall Verbindungen von Home Assistant zum Server zu?",
+    ],
+)
+_TOO_SLOW = (
+    "Der DNS-Server hat nicht rechtzeitig geantwortet.",
+    [
+        "Läuft der DNS-Server, und ist die Adresse richtig?",
+        "Stimmen Port und Transport (TCP oder UDP)?",
+    ],
+)
+
 
 def server_allowed(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Whether a name server may be at this address.
@@ -98,9 +133,13 @@ def _resolve(host: str, port: int, transport: str) -> list:
     kind = socket.SOCK_STREAM if transport == "tcp" else socket.SOCK_DGRAM
     try:
         infos = socket.getaddrinfo(host, port, type=kind)
-    except socket.gaierror as error:
+    # UnicodeError: Python encodes the name as IDNA before asking, and refuses
+    # an empty label ("dns..home") or one over 63 characters itself — a typo,
+    # so the same answer as a name that does not exist (gegenpruefer 2026-11-29).
+    except (socket.gaierror, UnicodeError) as error:
         raise AdapterError(
             "config", f"Der Hostname {host} konnte nicht aufgelöst werden.", detail=str(error),
+            headline=_UNRESOLVED[0], checks=_UNRESOLVED[1],
         ) from error
     addresses = []
     for info in infos:
@@ -122,7 +161,8 @@ def approved_addresses(host: str, port: int, transport: str) -> list:
         addresses = _resolve(host, port, transport)
 
     if not addresses:
-        raise AdapterError("config", f"Der Hostname {host} konnte nicht aufgelöst werden.")
+        raise AdapterError("config", f"Der Hostname {host} konnte nicht aufgelöst werden.",
+                           headline=_UNRESOLVED[0], checks=_UNRESOLVED[1])
 
     # All of them, not the first: one bad answer in a round-robin set would
     # otherwise be enough to reach a host this module must not touch.
@@ -132,6 +172,7 @@ def approved_addresses(host: str, port: int, transport: str) -> list:
                 "config",
                 f"{host} zeigt auf {address} — diese Adresse ist für einen DNS-Server nicht "
                 "zulässig (Loopback, Link-Local, Multicast oder reserviert).",
+                headline=_NOT_ALLOWED[0], checks=_NOT_ALLOWED[1],
             )
     return addresses
 
@@ -196,9 +237,12 @@ _REFUSALS = {
 }
 
 
-def update(api: Api, values: dict[str, Any], ctx: Context):
-    # `api` is the HTTP client and is not used: this module has no HTTP path,
-    # which is also why none of the HTTP guard's guarantees are inherited.
+def _settings(values: dict[str, Any], ctx: Context):
+    """Everything update() needs, checked, before a packet leaves.
+
+    Shared with probe() so the form check and the real update cannot drift
+    apart: what the check approves is exactly what the update will use.
+    """
     try:
         port = int(values.get("port") or DEFAULT_PORT)
         ttl = int(values.get("ttl") or DEFAULT_TTL)
@@ -210,8 +254,20 @@ def update(api: Api, values: dict[str, Any], ctx: Context):
     if transport not in ("tcp", "udp"):
         raise AdapterError("config", "Unbekannter Transport — möglich sind TCP und UDP.")
 
-    zone = dns.name.from_text(str(values.get("zone") or ctx.domain).strip())
-    name = dns.name.from_text(ctx.hostname)
+    # A typo ("example..com", a label over 63 characters) is the user's to
+    # fix, so it is a config error with the name in it, not an exception that
+    # ends the check before saving without an answer.
+    zone_text = str(values.get("zone") or ctx.domain).strip()
+    try:
+        zone = dns.name.from_text(zone_text)
+    except dns.exception.DNSException as error:
+        raise AdapterError("config", f"„{zone_text}“ ist kein gültiger Zonenname.",
+                           detail=str(error)) from error
+    try:
+        name = dns.name.from_text(ctx.hostname)
+    except dns.exception.DNSException as error:
+        raise AdapterError("config", f"„{ctx.hostname}“ ist kein gültiger Hostname.",
+                           detail=str(error)) from error
     if not name.is_subdomain(zone):
         raise AdapterError(
             "config",
@@ -221,6 +277,31 @@ def update(api: Api, values: dict[str, Any], ctx: Context):
 
     addresses = approved_addresses(str(values.get("server") or ""), port, transport)
     key = _key(values)
+    return port, ttl, transport, zone, name, addresses, key
+
+
+def probe(values: dict[str, Any], ctx: Context) -> str:
+    """The live check before saving: everything except the update itself.
+
+    There is no read-only way to ask a server whether it would accept this
+    key for this name — only the update tells. What can be checked without
+    changing anything is checked: the numbers, the zone, the key's form, and
+    that the server's name resolves to an address this module may use. No
+    packet goes to the server.
+    """
+    _, _, transport, _, _, addresses, _ = _settings(values, ctx)
+    shown = ", ".join(str(address) for address in addresses)
+    return (
+        f"Die Angaben sind vollständig, und der Server ist unter einer zulässigen Adresse "
+        f"eingetragen ({shown}, {transport.upper()}). Ob er das Update mit diesem Schlüssel "
+        "annimmt, zeigt sich beim ersten Update."
+    )
+
+
+def update(api: Api, values: dict[str, Any], ctx: Context):
+    # `api` is the HTTP client and is not used: this module has no HTTP path,
+    # which is also why none of the HTTP guard's guarantees are inherited.
+    port, ttl, transport, zone, name, addresses, key = _settings(values, ctx)
 
     # One message: delete the rrset, add the new one. The server applies an
     # UPDATE atomically, so the name is never left without an address — and a
@@ -252,9 +333,11 @@ def update(api: Api, values: dict[str, Any], ctx: Context):
     else:
         if isinstance(failure, dns.exception.Timeout):
             raise AdapterError("timeout", "Der DNS-Server hat nicht rechtzeitig geantwortet.",
-                               detail=str(failure)) from failure
+                               detail=str(failure),
+                               headline=_TOO_SLOW[0], checks=_TOO_SLOW[1]) from failure
         raise AdapterError("network", "Der DNS-Server war nicht erreichbar.",
-                           detail=str(failure)) from failure
+                           detail=str(failure),
+                           headline=_UNREACHABLE[0], checks=_UNREACHABLE[1]) from failure
 
     code = dns.rcode.to_text(response.rcode())
     if code != "NOERROR":

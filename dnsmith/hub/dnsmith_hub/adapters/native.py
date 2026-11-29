@@ -585,6 +585,41 @@ class NativeAdapter:
                 # before calling here), the rest shows on the first update.
                 # The endpoints are fixed in the module, so there is no
                 # user-supplied URL to check either.
+                #
+                # Except where they are not: a module whose target the user
+                # types in (their own name server, say) can bring a
+                # probe() that checks that target without changing anything.
+                # Live mode only, because it may resolve a name (see above).
+                hook = _module_probe(spec.get("module")) if mode == "live" else None
+                if hook is not None:
+                    from .providers import support
+
+                    context = spec.get("context") or {}
+                    try:
+                        message = hook(values, support.Context(
+                            ip="", ipv4=None, ipv6=None, rrtype="A",
+                            hostname=str(context.get("hostname") or ""),
+                            domain=str(context.get("domain") or ""),
+                            owner=str(context.get("owner") or "@"),
+                            subdomain=str(context.get("subdomain") or ""),
+                        ))
+                    except AdapterError:
+                        raise
+                    except Exception as error:  # noqa: BLE001 - deliberately everything
+                        # Module code fed with what the user typed: an input
+                        # nobody thought of must end in an answer, not in a
+                        # 500 — the scheduler's _run_guarded does the same
+                        # for the update. Only the type goes out; the text
+                        # could quote the input, secrets included.
+                        raise AdapterError(
+                            "unknown",
+                            "Bei der Prüfung ist ein unerwarteter Fehler aufgetreten.",
+                            detail=type(error).__name__,
+                        ) from error
+                    return ProbeResult(
+                        ok=True, mode=mode, duration_ms=_elapsed(started),
+                        checked="settings", message=message,
+                    )
                 return ProbeResult(
                     ok=True,
                     mode=mode,
@@ -739,6 +774,25 @@ _PROBE_PLACEHOLDERS = {
 
 def _elapsed(started: float) -> int:
     return int((time.monotonic() - started) * 1000)
+
+
+def _module_probe(name: str | None):
+    """A provider module's probe(values, ctx), or None if it has none.
+
+    The name comes from the manifest, never from the request. A module that
+    cannot be imported has no probe here; the update reports that properly
+    (scheduler._module), and the form check must not fail for it first.
+    """
+    if not name:
+        return None
+    import importlib
+
+    try:
+        module = importlib.import_module(f".providers.{name}", package=__package__)
+    except ImportError:
+        return None
+    hook = getattr(module, "probe", None)
+    return hook if callable(hook) else None
 
 
 def _require(values: dict[str, Any], names: list[str]) -> None:

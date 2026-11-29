@@ -51,6 +51,7 @@ from dnsmith_hub import ssrf  # noqa: E402
 from dnsmith_hub.adapters import native  # noqa: E402
 from dnsmith_hub.adapters.base import AdapterError  # noqa: E402
 from dnsmith_hub.adapters.providers import rfc2136, support  # noqa: E402
+from dnsmith_hub.errors import MESSAGES, explain  # noqa: E402
 from dnsmith_hub.scheduler import Scheduler  # noqa: E402
 from dnsmith_hub.secrets import SecretStore  # noqa: E402
 from dnsmith_hub.service import Service  # noqa: E402
@@ -412,7 +413,12 @@ class FailureBehaviour:
     def test_silence_is_a_timeout(self):
         self.server.silent = True
 
-        self.refused_with("timeout")
+        error = self.refused_with("timeout")
+
+        # The generic timeout offers nothing to check: a slow provider is not
+        # the user's to fix. A silent server of their own is.
+        explained = explain(error.as_dict())
+        self.assertIn("Läuft der DNS-Server, und ist die Adresse richtig?", explained["checks"])
 
     def test_a_secret_that_is_not_base64(self):
         self.refused_with("config", self.values(tsig_secret="not base64 !!"))
@@ -442,6 +448,27 @@ class FailureBehaviour:
         with self.assertRaises(AdapterError) as caught:
             run(self.values(port=free_port))
         self.assertIn(caught.exception.code, ("network", "timeout"))
+
+        # Not "Ist der Dienst des Anbieters gerade gestört?": the server is the
+        # user's own, so the first thing to check is whether it runs.
+        explained = explain(caught.exception.as_dict())
+        self.assertNotEqual(explained["message"], MESSAGES[caught.exception.code][0])
+        self.assertIn("Läuft der DNS-Server, und ist die Adresse richtig?", explained["checks"])
+
+    def test_no_route_to_the_server_says_what_to_check(self):
+        """The case the device showed (2026-11-29): Errno 113, not a timeout.
+
+        A closed port above may end either way depending on the system; this
+        one is the network branch for certain.
+        """
+        failure = OSError(113, "No route to host")
+        with mock.patch.object(rfc2136, "_send", side_effect=failure):
+            error = self.refused_with("network")
+
+        explained = explain(error.as_dict())
+        self.assertEqual(explained["message"], "Der DNS-Server war nicht erreichbar.")
+        self.assertNotIn("Ist der Dienst des Anbieters gerade gestört?", explained["checks"])
+        self.assertIn("Stimmen Port und Transport (TCP oder UDP)?", explained["checks"])
 
     def test_nonsense_in_the_port_and_transport(self):
         self.refused_with("config", self.values(port="eighty"))
@@ -528,6 +555,15 @@ class TestTheAddressRule(unittest.TestCase):
                 rfc2136.approved_addresses("ns.home.example", 53, "tcp")
 
         self.assertIn("127.0.0.1", caught.exception.message)
+
+    def test_an_invalid_hostname_is_a_config_error(self):
+        values = {"server": "192.168.1.53", "zone": "example.com",
+                  "tsig_key_name": KEY_NAME, "tsig_secret": SECRET}
+        with self.assertRaises(AdapterError) as caught:
+            rfc2136.probe(values, context(owner="a" * 64))
+
+        self.assertEqual(caught.exception.code, "config")
+        self.assertIn("Hostname", caught.exception.message)
 
     def test_nothing_is_sent_to_a_refused_address(self):
         with mock.patch.object(rfc2136, "_send") as send:
@@ -714,6 +750,122 @@ class TestThroughTheScheduler(unittest.TestCase):
 
         self.assertEqual(status.state.value, "fail")
         self.assertEqual(self.server.requests, [])
+        # What the overview shows: the module's own words, from the stored status.
+        self.assertEqual(explain(status.error)["message"], rfc2136._NOT_ALLOWED[0])
+
+    # -- the check before saving ---------------------------------------------
+
+    def check(self, mode="live", **values):
+        return self.service.probe({
+            "provider_id": "rfc2136",
+            "domain": "example.com",
+            "owner": "home",
+            "values": {
+                "server": "127.0.0.1",
+                "port": self.server.port,
+                "transport": "tcp",
+                "tsig_key_name": KEY_NAME,
+                "tsig_secret": SECRET,
+                **values,
+            },
+        }, mode)
+
+    def test_the_live_check_approves_the_server_and_sends_nothing(self):
+        result = self.check()
+
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(result.checked, "settings")
+        self.assertIn("127.0.0.1", result.message)
+        self.assertEqual(self.server.requests, [])
+        self.assertEqual(self.server.records, {})
+
+    def test_the_live_check_refuses_a_loopback_server(self):
+        """Before saving, not only at the first update (measured on the device 2026-11-29)."""
+        with mock.patch.object(rfc2136, "server_allowed", ORIGINAL_SERVER_ALLOWED):
+            result = self.check()
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error["code"], "config")
+        explained = explain(result.error)
+        self.assertEqual(explained["message"], rfc2136._NOT_ALLOWED[0])
+        self.assertIn("127.0.0.1", explained["technical"])
+        self.assertEqual(self.server.requests, [])
+
+    def test_the_live_check_reports_a_name_that_does_not_resolve(self):
+        failure = socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        with mock.patch.object(rfc2136.socket, "getaddrinfo", side_effect=failure):
+            result = self.check(server="ns.example.invalid")
+
+        self.assertFalse(result.ok)
+        self.assertEqual(explain(result.error)["message"], rfc2136._UNRESOLVED[0])
+
+    def test_the_live_check_catches_a_name_outside_the_zone(self):
+        result = self.check(zone="example.org")
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error["code"], "config")
+        self.assertEqual(self.server.requests, [])
+
+    def test_the_live_check_answers_an_invalid_zone_name(self):
+        """A typo in the zone is a failed check, not an exception (gegenpruefer 2026-11-29)."""
+        for zone in ("example..com", "a" * 64 + ".com"):
+            with self.subTest(zone=zone):
+                result = self.check(zone=zone)
+
+                self.assertFalse(result.ok)
+                self.assertEqual(result.error["code"], "config")
+                self.assertIn(zone, result.error["summary"])
+
+    def test_the_live_check_answers_an_invalid_server_name(self):
+        """Python refuses these before any resolver is asked (gegenpruefer 2026-11-29)."""
+        for server in ("dns..home", "a" * 64 + ".home"):
+            with self.subTest(server=server):
+                result = self.check(server=server)
+
+                self.assertFalse(result.ok)
+                self.assertEqual(result.error["code"], "config")
+                self.assertEqual(explain(result.error)["message"], rfc2136._UNRESOLVED[0])
+
+    def test_the_test_endpoint_answers_an_invalid_server_name(self):
+        """Through HTTP, where the gegenpruefer measured a 500 (2026-11-29)."""
+        from starlette.testclient import TestClient
+
+        from dnsmith_hub.api import create_app
+
+        client = TestClient(create_app(self.service), raise_server_exceptions=False)
+        response = client.post("/api/v1/test", json={
+            "provider_id": "rfc2136", "domain": "example.com", "owner": "home", "mode": "live",
+            "values": {"server": "dns..home", "port": 53, "transport": "tcp",
+                       "tsig_key_name": KEY_NAME, "tsig_secret": SECRET},
+        })
+
+        self.assertEqual(response.status_code, 200, response.text[:200])
+        self.assertFalse(response.json()["ok"])
+        self.assertEqual(response.json()["error"]["message"], rfc2136._UNRESOLVED[0])
+
+    def test_the_update_reports_an_invalid_zone_name_as_config(self):
+        record = self.create(zone="example..com")
+
+        status = self.scheduler.update(record.id)
+
+        self.assertEqual(status.state.value, "fail")
+        self.assertEqual(status.error["code"], "config")
+        self.assertEqual(self.server.requests, [])
+
+    def test_the_live_check_checks_the_form_of_the_key(self):
+        result = self.check(tsig_secret="kein base64 !!")
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error["code"], "config")
+        self.assertNotIn("kein base64 !!", str(explain(result.error)))
+
+    def test_the_form_check_does_not_resolve(self):
+        """Validate mode runs while the user types; it makes no network request."""
+        with mock.patch.object(rfc2136, "_resolve") as resolve:
+            result = self.check(mode="validate", server="ns.example.com")
+
+        self.assertTrue(result.ok, result.error)
+        resolve.assert_not_called()
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -1969,6 +1969,32 @@ class TestErrorExplanations(unittest.TestCase):
         self.assertEqual(explained["checks"], [])
         self.assertEqual(explained["technical"], "The read operation timed out")
 
+    def test_a_module_may_bring_its_own_wording(self):
+        """The generic text is written for a provider on the internet.
+
+        A module that knows better replaces headline and checks; the code
+        stays, and its own sentence is still kept as `technical`.
+        """
+        error = AdapterError(
+            "network", "Der DNS-Server war nicht erreichbar.", detail="Errno 113",
+            headline="Eigene Überschrift.", checks=["Eigener Prüfpunkt?"],
+        )
+
+        explained = explain(error.as_dict())
+
+        self.assertEqual(explained["code"], "network")
+        self.assertEqual(explained["message"], "Eigene Überschrift.")
+        self.assertEqual(explained["checks"], ["Eigener Prüfpunkt?"])
+        self.assertEqual(explained["technical"], "Der DNS-Server war nicht erreichbar.")
+        self.assertEqual(explained["detail"], "Errno 113")
+
+    def test_without_its_own_wording_an_error_explains_as_before(self):
+        error = AdapterError("network", "connection refused")
+
+        self.assertNotIn("headline", error.as_dict())
+        self.assertNotIn("checks", error.as_dict())
+        self.assertEqual(explain(error.as_dict())["message"], "Der Anbieter war nicht erreichbar.")
+
     def test_an_unknown_code_still_explains_something(self):
         explained = explain({"code": "something_new"})
         self.assertEqual(explained["code"], "something_new")
@@ -2653,6 +2679,71 @@ class TestProbeOfAModuleProvider(unittest.TestCase):
         self.assertTrue(result.ok)
         self.assertEqual(result.checked, "settings")
         self.assertIsNone(result.error)
+
+    def test_a_module_without_a_probe_keeps_the_settings_check(self):
+        """hetzner has no probe(): naming it changes nothing."""
+        plain = native.NativeAdapter().probe(
+            {"adapter": "python", "protocol": None, "request": None, "values": {}}, "live")
+        named = native.NativeAdapter().probe(
+            {"adapter": "python", "module": "hetzner", "protocol": None, "request": None,
+             "values": {}}, "live")
+        self.assertTrue(named.ok)
+        self.assertEqual(named.message, plain.message)
+
+    def test_a_module_probe_runs_in_live_mode_only(self):
+        """Validate mode makes no network request, and a probe may resolve a name."""
+        from unittest import mock
+
+        calls = []
+
+        def probe(values, ctx):
+            calls.append((values, ctx.hostname))
+            return "geprüft"
+
+        spec = {"adapter": "python", "module": "anything", "protocol": None, "request": None,
+                "values": {"server": "ns"}, "context": {"hostname": "home.example.com"}}
+        with mock.patch.object(native, "_module_probe", return_value=probe):
+            checked = native.NativeAdapter().probe(spec, "validate")
+            self.assertEqual(calls, [])
+            self.assertNotEqual(checked.message, "geprüft")
+
+            live = native.NativeAdapter().probe(spec, "live")
+
+        self.assertEqual(calls, [({"server": "ns"}, "home.example.com")])
+        self.assertTrue(live.ok)
+        self.assertEqual(live.message, "geprüft")
+
+    def test_a_module_probe_that_refuses_is_a_failed_check(self):
+        from unittest import mock
+
+        def probe(values, ctx):
+            raise AdapterError("config", "nein", headline="Eigene Überschrift.")
+
+        spec = {"adapter": "python", "module": "anything", "protocol": None, "request": None,
+                "values": {}}
+        with mock.patch.object(native, "_module_probe", return_value=probe):
+            result = native.NativeAdapter().probe(spec, "live")
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error["code"], "config")
+        self.assertEqual(explain(result.error)["message"], "Eigene Überschrift.")
+
+    def test_a_module_probe_that_crashes_still_answers(self):
+        """An input nobody thought of ends in a failed check, not in a 500."""
+        from unittest import mock
+
+        def probe(values, ctx):
+            raise ValueError("enthält geheim-123")
+
+        spec = {"adapter": "python", "module": "anything", "protocol": None, "request": None,
+                "values": {}}
+        with mock.patch.object(native, "_module_probe", return_value=probe):
+            result = native.NativeAdapter().probe(spec, "live")
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error["code"], "unknown")
+        self.assertEqual(result.error["detail"], "ValueError")
+        self.assertNotIn("geheim-123", str(result.error))
 
 
 class TestSupervisorAnswers(unittest.TestCase):

@@ -229,6 +229,7 @@ class Service:
         return self.native.probe(
             {
                 "adapter": provider.adapter,
+                "module": provider.module,
                 "protocol": resolved.protocol,
                 "request": resolved.request,
                 "lookup": resolved.lookup,
