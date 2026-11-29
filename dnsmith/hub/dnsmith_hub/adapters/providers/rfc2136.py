@@ -98,6 +98,22 @@ _TOO_SLOW = (
         "Stimmen Port und Transport (TCP oder UDP)?",
     ],
 )
+# Nothing is missing here, so not the generic "fehlendes Feld ergänzen":
+# the name is there, it is just not a name (measured on the device 2026-11-29).
+_SPELLING = [
+    "Stimmt die Schreibweise? Zwei Punkte direkt hintereinander sind nicht erlaubt.",
+    "Ein Teil zwischen zwei Punkten darf höchstens 63 Zeichen lang sein.",
+]
+_EMPTY_ZONE_IS_DOMAIN = "Ist das Feld „Zone“ leer, gilt die Domain als Zone."
+_BAD_ZONE = ("Der Zonenname ist ungültig.", [*_SPELLING, _EMPTY_ZONE_IS_DOMAIN])
+_BAD_HOSTNAME = ("Der Hostname ist ungültig.", [*_SPELLING, "Subdomain und Domain prüfen."])
+_OUTSIDE_ZONE = (
+    "Der Hostname liegt nicht in der angegebenen Zone.",
+    [
+        "Unter „Zone“ die Zone eintragen, die der DNS-Server verwaltet.",
+        _EMPTY_ZONE_IS_DOMAIN,
+    ],
+)
 
 
 def server_allowed(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -262,17 +278,20 @@ def _settings(values: dict[str, Any], ctx: Context):
         zone = dns.name.from_text(zone_text)
     except dns.exception.DNSException as error:
         raise AdapterError("config", f"„{zone_text}“ ist kein gültiger Zonenname.",
-                           detail=str(error)) from error
+                           detail=str(error),
+                           headline=_BAD_ZONE[0], checks=_BAD_ZONE[1]) from error
     try:
         name = dns.name.from_text(ctx.hostname)
     except dns.exception.DNSException as error:
         raise AdapterError("config", f"„{ctx.hostname}“ ist kein gültiger Hostname.",
-                           detail=str(error)) from error
+                           detail=str(error),
+                           headline=_BAD_HOSTNAME[0], checks=_BAD_HOSTNAME[1]) from error
     if not name.is_subdomain(zone):
         raise AdapterError(
             "config",
             f"{ctx.hostname} liegt nicht in der Zone {zone.to_text(omit_final_dot=True)}. "
             "Trage unter \"Zone\" die Zone ein, die der Server verwaltet.",
+            headline=_OUTSIDE_ZONE[0], checks=_OUTSIDE_ZONE[1],
         )
 
     addresses = approved_addresses(str(values.get("server") or ""), port, transport)

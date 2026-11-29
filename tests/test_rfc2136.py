@@ -564,6 +564,7 @@ class TestTheAddressRule(unittest.TestCase):
 
         self.assertEqual(caught.exception.code, "config")
         self.assertIn("Hostname", caught.exception.message)
+        self.assertEqual(explain(caught.exception.as_dict())["message"], rfc2136._BAD_HOSTNAME[0])
 
     def test_nothing_is_sent_to_a_refused_address(self):
         with mock.patch.object(rfc2136, "_send") as send:
@@ -805,6 +806,9 @@ class TestThroughTheScheduler(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.error["code"], "config")
         self.assertEqual(self.server.requests, [])
+        explained = explain(result.error)
+        self.assertEqual(explained["message"], rfc2136._OUTSIDE_ZONE[0])
+        self.assertNotIn("Das fehlende Feld ergänzen und erneut speichern.", explained["checks"])
 
     def test_the_live_check_answers_an_invalid_zone_name(self):
         """A typo in the zone is a failed check, not an exception (gegenpruefer 2026-11-29)."""
@@ -815,6 +819,10 @@ class TestThroughTheScheduler(unittest.TestCase):
                 self.assertFalse(result.ok)
                 self.assertEqual(result.error["code"], "config")
                 self.assertIn(zone, result.error["summary"])
+                # Nothing is missing, so not "das fehlende Feld ergänzen".
+                explained = explain(result.error)
+                self.assertEqual(explained["message"], rfc2136._BAD_ZONE[0])
+                self.assertIn(rfc2136._EMPTY_ZONE_IS_DOMAIN, explained["checks"])
 
     def test_the_live_check_answers_an_invalid_server_name(self):
         """Python refuses these before any resolver is asked (gegenpruefer 2026-11-29)."""
