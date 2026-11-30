@@ -61,8 +61,13 @@ jobs:
             echo "::error::Den Tag v${VERSION} gibt es schon."
             exit 1
           fi
-          if gh release view "v${VERSION}" >/dev/null 2>&1; then
-            echo "::error::Ein Release v${VERSION} gibt es schon (auch ein Entwurf)."
+          # Nicht `gh release view`: das sucht nach dem Tag, und ein von Hand
+          # angelegter Entwurf hat noch keinen. Veröffentlicht setzt er den Tag
+          # auf main mit der alten Version und verbraucht sie (2026-11-29).
+          found="$(gh api --paginate "repos/${GH_REPO}/releases" \
+            --jq ".[] | select(.tag_name == \"v${VERSION}\" or .name == \"v${VERSION}\") | .id")"
+          if [ -n "${found}" ]; then
+            echo "::error::Ein Release oder Entwurf v${VERSION} gibt es schon. Einen Entwurf von Hand erst löschen, den legt dieser Workflow selbst an."
             exit 1
           fi
 
