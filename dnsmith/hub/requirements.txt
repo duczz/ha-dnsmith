@@ -4,7 +4,7 @@ starlette>=1.10.0
 uvicorn>=0.54.0
 httpx>=0.28.1
 pydantic>=2.14.2
-PyYAML>=6.0.3
+PyYAML>=6.0.4
 
 # Nur für RFC 2136: das DNS-Paket samt TSIG-Signatur. Reines Python, läuft auf
 # Alpine/musl ohne Übersetzer.
