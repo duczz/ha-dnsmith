@@ -8,7 +8,7 @@ PyYAML>=6.0.4
 
 # Nur für RFC 2136: das DNS-Paket samt TSIG-Signatur. Reines Python, läuft auf
 # Alpine/musl ohne Übersetzer.
-dnspython>=2.8.0
+dnspython>=2.9.2
 
 # Nur für Google Cloud DNS: dessen Anmeldung verlangt einen RS256-signierten
 # JWT, also RSA, und das gibt die Standardbibliothek nicht her. Es gibt fertige
