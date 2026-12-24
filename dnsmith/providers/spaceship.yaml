@@ -35,6 +35,8 @@ request:
       name: '{subdomain}'
       address: '{ip}'
       ttl: '{ttl}'
+  omit_if_empty:
+  - ttl
   success:
     status:
     - 200
@@ -59,5 +61,5 @@ fields:
     max: 3600
   help: Sekunden, erlaubt sind 60 bis 3600.
 generated:
-  generated_at: '2026-09-16T11:53:31Z'
+  generated_at: '2026-12-23T17:34:01Z'
   source: src

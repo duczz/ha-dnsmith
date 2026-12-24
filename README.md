@@ -31,7 +31,7 @@ Hub** — einmal installieren, Anbieter aus einer Liste wählen, Zugangsdaten
 eintragen, fertig. Beliebig viele Einträge über beliebig viele Anbieter, alles
 über die Oberfläche, keine YAML-Datei.
 
-> **Stand:** läuft, der Katalog umfasst 65 Anbieter. Auf
+> **Stand:** läuft, der Katalog umfasst 64 Anbieter. Auf
 > echter Hardware erprobt sind die einfachen Anbieter; die Signatur- und
 > Zwei-Schritt-APIs sind gegen aufgezeichnete Antworten getestet, nicht gegen
 > echte Konten.
@@ -40,7 +40,7 @@ eintragen, fertig. Beliebig viele Einträge über beliebig viele Anbieter, alles
 
 ## ✨ Funktionen
 
-- **🗂️ 65 Anbieter** – von DuckDNS und Dynu bis Cloudflare, Route 53, Google
+- **🗂️ 64 Anbieter** – von DuckDNS und Dynu bis Cloudflare, Route 53, Google
   Cloud DNS und Aliyun. Je eine erzeugte Anbieterseite unter
   [`docs/providers/`](docs/providers/).
 - **🧩 Drei generische Einträge** – **Generisches DynDNS2** für jeden Dienst,
@@ -52,7 +52,7 @@ eintragen, fertig. Beliebig viele Einträge über beliebig viele Anbieter, alles
 - **📄 Ein Anbieter ist eine Datei, kein Programm** – was ein Dienst technisch
   verlangt, steht als Daten in einem Manifest. Daraus entstehen das Formular in
   der Oberfläche, die Anbieterseite in der Dokumentation und der Aufruf selbst.
-  54 der 65 Anbieter brauchen keine Zeile Python.
+  53 der 64 Anbieter brauchen keine Zeile Python.
 - **🌐 IPv4 und IPv6 gleichberechtigt** – ein Eintrag pflegt A, AAAA oder
   beides. Bei anbieterseitig getrennten Aufrufen erfolgt je Adressfamilie einer.
 - **📡 Vier IP-Quellen je Adressfamilie** – automatisch übers Internet, **aus
@@ -61,7 +61,7 @@ eintragen, fertig. Beliebig viele Einträge über beliebig viele Anbieter, alles
   Eintrag unangetastet statt falsch gesetzt zu werden.
 - **🩺 CGNAT- und DS-Lite-Erkennung** – die Oberfläche sagt, warum der Anschluss
   trotz erfolgreichem Update nicht erreichbar ist, statt dich Ports prüfen zu lassen.
-- **🔌 Verbindung testen** – wo die API es zulässt, ein echter lesender Aufruf
+- **🔌 Prüfen vor dem Speichern** – wo die API es zulässt, ein echter lesender Aufruf
   gegen den Anbieter; wo nicht, steht ausdrücklich „nur Einstellungen geprüft".
 - **💬 Fehler mit nächstem Schritt** – statt „HTTP 401" steht dort, was
   abgelehnt wurde und was zu prüfen ist. Die Originalmeldung bleibt aufklappbar.
@@ -120,7 +120,7 @@ Der Knopf oben in dieser Datei erledigt Schritt 1 und 2 auf einmal.
 ## ⚡ Erste Schritte
 
 **Öffnen** → **+ Anbieter hinzufügen** → Zugangsdaten eintragen →
-**Verbindung testen** → **Eintrag anlegen**.
+**Zugangsdaten prüfen** (oder **Angaben prüfen**) → **Eintrag anlegen**.
 
 Es gibt keine YAML-Datei — alles steht in der Oberfläche. Im Reiter
 „Konfiguration" der App gibt es nur eine einzige, optionale Einstellung: die
@@ -148,7 +148,7 @@ request:
 
 Das ist der vollständige Dynu-Anbieter. Kein Python dazu.
 
-Elf der 65 brauchen ein Modul, weil ihre API etwas verlangt, das sich nicht
+Elf der 64 brauchen ein Modul, weil ihre API etwas verlangt, das sich nicht
 als ein Aufruf hinschreiben lässt — eine Sitzung, eine Signatur, ein Warten auf
 eine Aktion. RFC 2136 ist der Sonderfall: kein HTTP, sondern ein signiertes
 DNS-Paket. Warum, steht jeweils im Kopf des Moduls; ein Modul ohne gültigen

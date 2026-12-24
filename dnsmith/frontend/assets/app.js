@@ -14,6 +14,10 @@ const toastBox = document.getElementById('toast');
 
 const state = {
   view: 'dashboard',
+  // Counts every change of view. An answer that arrives after the user has
+  // moved on belongs to a page that is no longer there; see enter().
+  visit: 0,
+  saving: false,
   status: null,
   providers: null,
   query: '',
@@ -33,6 +37,21 @@ const state = {
   // one, and "has an attempt at all" would clear it before its update ran.
   pendingUpdates: new Map(),
 };
+
+// Every view starts here, before its first request. Returns whether the user
+// is still on it, to be asked after each await: without that, a slow answer
+// drew its page over whatever had been opened meanwhile, a half-filled form
+// included.
+function enter(name) {
+  state.view = name;
+  state.visit += 1;
+  return stillHere();
+}
+
+function stillHere() {
+  const visit = state.visit;
+  return () => state.visit === visit;
+}
 
 let toastTimer = null;
 
@@ -92,7 +111,7 @@ function addressCard(status) {
 function dotClass(state_) {
   if (state_ === 'success' || state_ === 'up_to_date') return 'dot is-ok';
   if (state_ === 'fail') return 'dot is-bad';
-  if (state_ === 'updating') return 'dot is-busy';
+  if (state_ === 'updating' || state_ === 'waiting') return 'dot is-busy';
   return 'dot';
 }
 
@@ -100,6 +119,7 @@ const STATE_TEXT = {
   success: 'aktualisiert',
   up_to_date: 'aktuell',
   updating: 'wird aktualisiert',
+  waiting: 'wartet auf Abklingzeit',
   fail: 'fehlgeschlagen',
   unset: 'noch kein Update',
   disabled: 'deaktiviert',
@@ -160,6 +180,7 @@ const BADGE_CLASS = {
   up_to_date: 'is-ok',
   fail: 'is-bad',
   updating: 'is-busy',
+  waiting: 'is-busy',
 };
 
 function statusBadge(displayState) {
@@ -176,9 +197,9 @@ function recordMeta(record, status, displayState) {
   if (record.label && record.label !== record.fqdn) lead.unshift(record.fqdn);
 
   const tail = [relativeTime(status.last_success || status.last_attempt)];
-  // A failed record is tried again by itself; saying when spares the user the
-  // guess whether anything is going to happen at all.
-  if (displayState === 'fail') tail.push(nextAttemptText(status.next_attempt));
+  // A failed or waiting record is sent by itself; saying when spares the user
+  // the guess whether anything is going to happen at all.
+  if (displayState === 'fail' || displayState === 'waiting') tail.push(nextAttemptText(status.next_attempt));
   // What the record points at is the first thing anyone checks when a
   // name does not resolve the way they expect.
   const addresses = [status.current_ipv4, status.current_ipv6].filter(Boolean);
@@ -337,13 +358,14 @@ async function refreshStatus() {
 }
 
 async function loadDashboard() {
+  const current = enter('dashboard');
+  markTab('dashboard');
   loading();
   try {
     await refreshStatus();
-    state.view = 'dashboard';
-    markTab('dashboard');
-    renderDashboard();
+    if (current()) renderDashboard();
   } catch (error) {
+    if (!current()) return;
     show(el('div', { class: 'card' }, [
       el('div', { class: 'empty' }, [
         el('h3', { text: 'Die Übersicht konnte nicht geladen werden' }),
@@ -363,11 +385,13 @@ async function burstPoll(rounds = 15, everyMs = 2000) {
   for (let i = 0; i < rounds && state.pendingUpdates.size; i += 1) {
     await sleep(everyMs);
     if (state.view !== 'dashboard' || document.hidden) return;
+    const current = stillHere();
     try {
       await refreshStatus();
     } catch {
       return;
     }
+    if (!current()) return;
     renderDashboard();
   }
 }
@@ -387,14 +411,15 @@ const CATEGORY_LABELS = {
 };
 
 async function openPicker() {
-  state.view = 'picker';
+  const current = enter('picker');
   loading();
   try {
     const data = await api.providers(state.query, state.category);
+    if (!current()) return;
     state.providers = data;
     renderPicker();
   } catch (error) {
-    toast(describeError(error), true);
+    if (current()) toast(describeError(error), true);
   }
 }
 
@@ -409,12 +434,25 @@ function renderPicker() {
     'aria-label': 'Anbieter suchen',
   });
 
+  const current = stillHere();
   let debounce = null;
   search.addEventListener('input', () => {
     state.query = search.value;
     clearTimeout(debounce);
     debounce = setTimeout(async () => {
-      state.providers = await api.providers(state.query, state.category);
+      // Opened a provider within the pause: the search is over.
+      if (!current()) return;
+      const asked = state.query;
+      let found;
+      try {
+        found = await api.providers(asked, state.category);
+      } catch (error) {
+        if (current()) toast(describeError(error), true);
+        return;
+      }
+      // Typed on meanwhile: the answer to that is already on its way.
+      if (!current() || asked !== state.query) return;
+      state.providers = found;
       renderPicker();
       // Redrawing steals focus; put it back where the user was typing.
       const field = view.querySelector('.search');
@@ -507,29 +545,56 @@ function providerGrid(providers) {
 /* --- provider form ----------------------------------------------------- */
 
 async function openForm(providerId, record = null) {
+  const current = enter('form');
   loading();
   try {
     const form = await api.providerForm(providerId);
-    state.view = 'form';
+    if (!current()) return;
     state.provider = providerId;
     state.form = form;
     state.record = record;
     renderForm();
   } catch (error) {
+    if (!current()) return;
     toast(describeError(error), true);
     loadDashboard();
   }
 }
 
 async function openRecord(recordId) {
+  const current = enter('form');
   loading();
   try {
     const record = await api.record(recordId);
-    await openForm(record.provider_id, record);
+    if (!current()) return;
+    if (record.provider_missing) renderOrphan(record);
+    else await openForm(record.provider_id, record);
   } catch (error) {
+    if (!current()) return;
     toast(describeError(error), true);
     loadDashboard();
   }
+}
+
+// A record whose provider this version does not have. There is no form to
+// draw, but it has to be possible to look at it and to get rid of it.
+function renderOrphan(record) {
+  show(el('div', {}, [
+    el('button', { class: 'back', text: '← Zurück zur Übersicht', onclick: loadDashboard }),
+    el('div', { class: 'section-head' }, [el('h2', { text: record.display_name })]),
+    el('div', { class: 'card' }, [
+      el('h3', { text: 'Anbieter nicht vorhanden' }),
+      el('p', { text:
+        `Diese DNSmith-Version kennt keinen Anbieter „${record.provider_id}“. `
+        + `Der Eintrag für ${record.fqdn} wird deshalb nicht aktualisiert.` }),
+      el('p', { class: 'small muted', text:
+        'Stammt die Konfiguration aus einer neueren Version, hilft ein Update von '
+        + 'DNSmith. Sonst den Eintrag löschen und mit einem anderen Anbieter neu anlegen.' }),
+    ]),
+    el('div', { class: 'btn-row' }, [
+      el('button', { class: 'btn is-danger', text: 'Löschen', onclick: () => remove(record) }),
+    ]),
+  ]));
 }
 
 function renderForm() {
@@ -585,7 +650,9 @@ function renderForm() {
     el('div', { class: 'field' }, [
       el('label', { for: 'f-owner', text: 'Subdomain' }),
       owner,
-      el('div', { class: 'help', text: '„@“ bedeutet die Domain selbst, ohne Subdomain.' }),
+      el('div', { class: 'help', text:
+        '„@“ bedeutet die Domain selbst, ohne Subdomain. „*“ steht für alle '
+        + 'Subdomains ohne eigenen Eintrag, sofern der Anbieter das unterstützt.' }),
     ]),
     el('div', { class: 'field' }, [
       el('label', { for: 'f-ipversion', text: 'IP-Version' }),
@@ -710,6 +777,11 @@ async function runTest(fields, payload, liveTest) {
 }
 
 async function save(fields, payload) {
+  // A double click would create the record twice, or rather be told on the
+  // second try that it already exists.
+  if (state.saving) return;
+  state.saving = true;
+  const current = stillHere();
   state.busy = true;
   try {
     if (payload.record_id) {
@@ -750,13 +822,14 @@ async function save(fields, payload) {
     return;
   } finally {
     state.busy = false;
+    state.saving = false;
   }
 
   // Rendered only after busy is cleared. Every button reads state.busy at the
   // moment it is built, so drawing the list while the save is still marked as
   // in flight hands the user a row of dead buttons that only come back on the
   // next poll — which looks like the add-on needing a few seconds to think.
-  await loadDashboard();
+  if (current()) await loadDashboard();
   burstPoll();
 }
 
@@ -768,10 +841,11 @@ async function remove(record) {
   );
   if (!confirmed) return;
 
+  const current = stillHere();
   try {
     await api.deleteRecord(record.id);
     toast('Eintrag gelöscht.');
-    await loadDashboard();
+    if (current()) await loadDashboard();
   } catch (error) {
     toast(describeError(error), true);
   }
@@ -797,7 +871,9 @@ async function forceUpdate(recordId) {
     state.busy = false;
     state.pendingUpdates.delete(recordId);
   }
-  await loadDashboard();
+  // The update can take as long as the provider does. Whoever opened a form
+  // meanwhile keeps it; the list is fetched anew when they come back.
+  if (state.view === 'dashboard') await loadDashboard();
 }
 
 async function forceUpdateAll() {
@@ -813,7 +889,7 @@ async function forceUpdateAll() {
   } finally {
     state.busy = false;
   }
-  await loadDashboard();
+  if (state.view === 'dashboard') await loadDashboard();
 }
 
 /* --- settings ---------------------------------------------------------- */
@@ -886,12 +962,13 @@ function ipSourceFields(family, source) {
 }
 
 async function loadSettings() {
-  state.view = 'settings';
+  const current = enter('settings');
   markTab('settings');
   loading();
 
   try {
     const settings = await api.settings();
+    if (!current()) return;
 
     const poll = el('input', { type: 'text', id: 's-poll', value: settings.poll_interval });
     const cooldown = el('input', { type: 'text', id: 's-cooldown', value: settings.update_cooldown });
@@ -963,7 +1040,7 @@ async function loadSettings() {
 
     show(node);
   } catch (error) {
-    toast(describeError(error), true);
+    if (current()) toast(describeError(error), true);
   }
 }
 
@@ -988,8 +1065,9 @@ loadDashboard();
 // Only while the tab is visible and nothing is mid-flight.
 setInterval(() => {
   if (state.view === 'dashboard' && !state.busy && !document.hidden) {
+    const current = stillHere();
     refreshStatus()
-      .then(renderDashboard)
+      .then(() => { if (current()) renderDashboard(); })
       .catch(() => { /* a transient failure must not replace the view */ });
   }
 }, 30000);

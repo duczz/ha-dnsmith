@@ -96,6 +96,9 @@ def is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) ->
         or address.is_multicast
         or address.is_reserved
         or address.is_unspecified
+        # fec0::/10, the predecessor of fd00::/8. Deprecated, but still in use
+        # in old networks, and Python counts it as neither private nor local.
+        or getattr(address, "is_site_local", False)
     ):
         return False
 

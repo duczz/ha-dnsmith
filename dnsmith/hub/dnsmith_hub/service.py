@@ -13,9 +13,15 @@ from typing import Any
 from .adapters.base import AdapterError, ProbeResult, RecordStatus
 from .adapters.native import NativeAdapter
 from .errors import explain
-from .models import Record, build_fqdn
-from .redact import ValueRedactor
-from .registry import Registry, normalise_values, split_values, validate_values
+from .models import Record, build_fqdn, strip_root_dot
+from .redact import ValueRedactor, url_secrets
+from .registry import (
+    Registry,
+    ValidationProblem,
+    normalise_values,
+    split_values,
+    validate_values,
+)
 from .scheduler import Scheduler
 from .secrets import SecretStore
 from .store import ConfigStore
@@ -59,13 +65,26 @@ class Service:
         """Teach the log filter every stored secret.
 
         Called on construction and after every change, because a value the
-        redactor has not seen is a value that can appear in a log line.
+        redactor has not seen is a value that can appear in a log line. A key
+        inside an update URL is one of them, although the URL itself is an
+        ordinary field.
         """
-        self.redactor.update(self.secrets.all_values())
+        values = self.secrets.all_values()
+        for record in self.store.records():
+            for value in record.fields.values():
+                if isinstance(value, str):
+                    values |= url_secrets(value)
+        self.redactor.update(values)
+
+    def update_settings(self, changes: dict[str, Any]) -> None:
+        self.store.update_settings(changes)
+        self.apply()
+        self.scheduler.reschedule()
 
     # -- records -----------------------------------------------------------
 
     def create_record(self, payload: dict[str, Any]) -> Record:
+        payload = _checked(payload)
         record = self.store.create_record(
             provider_id=payload["provider_id"],
             domain=payload["domain"],
@@ -90,6 +109,7 @@ class Service:
         wrong credentials would hold back the corrected ones for hours. A
         label alone changes nothing at the provider and triggers nothing.
         """
+        payload = _checked(payload)
         before = self.store.record(record_id)
         was_enabled = before.enabled
         fields_before = dict(before.fields)
@@ -128,8 +148,8 @@ class Service:
         return payload
 
     def _next_attempt(self, record_id: str, status: RecordStatus | None) -> str | None:
-        """When a failed record is tried again; nothing to say for the others."""
-        if status is None or status.state.value != "fail":
+        """When a failed or waiting record is sent; nothing to say for the others."""
+        if status is None or status.state.value not in ("fail", "waiting"):
             return None
         return self.scheduler.next_attempt_at(record_id)
 
@@ -189,6 +209,7 @@ class Service:
         They are handed to the adapter and never stored, never logged and
         never echoed back.
         """
+        payload = _checked(payload)
         provider = self.registry.get(payload["provider_id"])
         values = normalise_values(provider, payload.get("values", {}))
 
@@ -218,8 +239,8 @@ class Service:
                 if field_id in allowed and not secret.get(field_id):
                     secret[field_id] = stored
 
-        owner = payload.get("owner", "@")
-        domain = payload.get("domain", "")
+        owner = strip_root_dot(payload.get("owner", "@"))
+        domain = strip_root_dot(payload.get("domain", ""))
 
         # Same resolve() the scheduler uses for the real update, so a probe
         # against a record whose mode differs from the default tests the mode
@@ -312,6 +333,38 @@ class Service:
                 "summary": "Es wurde bisher keine öffentliche IP-Adresse ermittelt.",
             }}
         return {"status": "ready"}
+
+
+_TEXT = (str, "Erwartet wird ein Text.")
+_PAYLOAD_TYPES: dict[str, tuple[type, str]] = {
+    "provider_id": _TEXT,
+    "domain": _TEXT,
+    "owner": _TEXT,
+    "ip_version": _TEXT,
+    "ipv6_suffix": _TEXT,
+    "label": _TEXT,
+    "auth_variant": _TEXT,
+    "enabled": (bool, "Erwartet wird true oder false."),
+    "values": (dict, "Erwartet wird ein Objekt mit den Feldern des Anbieters."),
+}
+
+
+def _checked(payload: dict[str, Any]) -> dict[str, Any]:
+    """Refuse a value of the wrong type before it is stored.
+
+    The stored model is not checked again when a record is changed. A label
+    sent as a number was accepted, written to disk — and the configuration
+    could no longer be read at the next start. `null` means the same as
+    leaving the key out.
+    """
+    present = {key: value for key, value in payload.items() if value is not None}
+    problems = {
+        key: message for key, (wanted, message) in _PAYLOAD_TYPES.items()
+        if key in present and not isinstance(present[key], wanted)
+    }
+    if problems:
+        raise ValidationProblem(problems)
+    return present
 
 
 def _status_payload(

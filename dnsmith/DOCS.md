@@ -12,14 +12,15 @@ klemmt.
 2. Auf **Öffnen** klicken — die Oberfläche läuft über Ingress, es ist kein
    Port nach außen offen.
 3. **+ Anbieter hinzufügen**, Anbieter suchen, Zugangsdaten eintragen.
-4. **Verbindung testen**, dann **Eintrag anlegen**.
+4. **Zugangsdaten prüfen** oder **Angaben prüfen** (je nachdem, ob sich der
+   Anbieter vorab abfragen lässt), dann **Eintrag anlegen**.
 
 Es gibt keine YAML-Konfiguration. Alles läuft über die Oberfläche.
 
 ## Was DNSmith unterstützt
 
-65 Anbieter sind in DNSmith hinterlegt, alle mit eigenem Formular. Dazu
-kommen drei generische Einträge für alles, was nicht eigens aufgeführt ist:
+64 Anbieter sind in DNSmith hinterlegt, alle mit eigenem Formular. Drei davon
+sind generische Einträge für alles, was nicht eigens aufgeführt ist:
 
 - **Generisches DynDNS2** für jeden Dienst, der das klassische Protokoll
   spricht — Update-URL, Benutzername, Passwort.
@@ -91,6 +92,18 @@ wenn es die Situation erkennt.
 - sind im Export standardmäßig **nicht** enthalten. Ein Export mit
   Zugangsdaten ist im Klartext lesbar — behandle ihn wie ein Passwort.
 
+Eine Ausnahme ist ein Schlüssel, der in der **Update-URL** selbst steht
+(`?key=…`), möglich bei „Generisches DynDNS2“ und „Eigener HTTP-Provider“. Die
+URL ist ein normales Feld und bleibt in der Oberfläche und in `config.json`
+lesbar. Im Export ohne Zugangsdaten sind alle Werte hinter dem `?` geschwärzt.
+Im Pfad der URL (`/update/abc123…`) wird geschwärzt, was ein Schlüssel sein
+kann: der Teil nach einem Wort wie `token` oder `key` und jeder Teil ab 16
+Zeichen mit Ziffern und Buchstaben, außer Hostnamen. Ein kürzerer Schlüssel
+oder einer nur aus Buchstaben oder nur aus Ziffern kann stehen bleiben. Sieh deshalb vor dem
+Weitergeben nach. Im Protokoll wird weniger entfernt, damit es lesbar bleibt:
+ein Wert, dessen Name auf einen Schlüssel endet (`?key=…`, `?password=…`), und
+eine erkennbar zufällige Zeichenfolge.
+
 Für Cloudflare empfiehlt die Oberfläche ausdrücklich ein API-Token mit der
 Berechtigung `Zone → DNS → Edit`, beschränkt auf die betroffene Zone, statt
 des Global API Key. Der Hinweis steht direkt am Feld.
@@ -126,7 +139,10 @@ verschlüsselten Backups von Home Assistant.
 ## Sicherheit
 
 - kein `host_network`, keine offenen Ports, kein `privileged`
-- eigenes AppArmor-Profil; schreibbar sind nur `/config/dnsmith` und `/data`
+- eigenes AppArmor-Profil, das vor allem die Netzwerkzugriffe begrenzt. Dateien
+  schränkt es im Container nicht ein. Auf dem Gerät sind trotzdem nur die
+  beiden Verzeichnisse erreichbar, die der App gehören: ihr
+  Konfigurationsordner (`/config`) und `/data`
 - kein zweiter Prozess; die Oberfläche antwortet nur dem Ingress-Gateway von
   Home Assistant (172.30.32.2) — andere Apps im internen Netz werden
   abgewiesen, auch wenn sie den Port kennen
@@ -177,9 +193,18 @@ Hinweis nennt den Grund. Häufigste Ursachen sind eine von Hand bearbeitete
 Datei und eine Sicherung aus einer neueren DNSmith-Fassung. Nach dem
 Reparieren die App neu starten.
 
+**„Die gespeicherten Zugangsdaten konnten nicht gelesen werden“** — dasselbe
+für `/config/dnsmith/secrets.json`. Die Einträge sind dann sichtbar, aber es
+wird nichts aktualisiert und nichts gespeichert, bis die Datei repariert oder
+aus einer Sicherung zurückgeholt und die App neu gestartet ist.
+
 **Ein Eintrag bleibt auf „noch kein Update"** — DNSmith aktualisiert nur bei
 tatsächlicher IP-Änderung. Über **Aktualisieren** lässt sich ein Update
 erzwingen.
+
+**Ein Eintrag steht auf „wartet auf Abklingzeit“** — eine Änderung ist
+bekannt, das letzte Update liegt aber noch nicht lange genug zurück. Sie geht
+zur angezeigten Uhrzeit von selbst raus, über **Aktualisieren** sofort.
 
 **Ein Update ist fehlgeschlagen** — DNSmith versucht es von selbst wieder, die
 Übersicht nennt die Uhrzeit des nächsten Versuchs. Bei einer Störung des
@@ -208,7 +233,20 @@ beim Anbieter unverändert.
 **Ist eine Adressfamilie gerade nicht ermittelbar**, etwa weil der
 IPv6-Dienst nicht antwortet, bleibt der zuletzt geschriebene Wert beim
 Anbieter stehen, und DNSmith sendet nur, was sich tatsächlich geändert hat.
+Wurde in der Zwischenzeit die andere Adresse geschrieben, geht die fehlende
+einmal zusätzlich raus, sobald sie wieder bekannt ist: manche Anbieter löschen
+sie, wenn sie nur von einer hören.
 Ist gar keine Adresse bekannt, wird der Anbieter nicht angefragt.
+
+**Nur IPv4 oder nur IPv6 schlägt fehl** — bei Anbietern, die je
+Adressfamilie einen eigenen Aufruf brauchen, wird die andere trotzdem
+geschrieben. Die technischen Details nennen die betroffene Familie, und
+DNSmith versucht es mit ihr erneut. Klappt es dann mit IPv4, geht die
+IPv6-Adresse einmal zusätzlich mit, damit am Ende beide stimmen. Ändert sich
+während der Wartezeit die Adresse der Familie, die funktioniert, wartet sie
+nicht mit, sondern geht im normalen Prüfintervall raus. Ausnahme: Hat der
+Anbieter die Zugangsdaten abgelehnt, zu viele Anfragen gemeldet oder gesperrt,
+gilt die Wartezeit für beide.
 
 **Mehr im Protokoll sehen** — im Reiter **Konfiguration** der App
 `log_level` auf `debug` stellen und die App neu starten. Zugangsdaten werden

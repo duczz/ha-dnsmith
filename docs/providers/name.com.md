@@ -26,4 +26,4 @@ Einordnung: Registrar
 
 ---
 
-Stand: 03.10.2026.
+Stand: 23.12.2026.

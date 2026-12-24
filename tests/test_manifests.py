@@ -470,7 +470,7 @@ class TestManifestProperties(ManifestTestCase):
         must stay expressed that way — either auth.one_of, or fields gated
         behind a `when` on a mode selector.
         """
-        for identifier in ("spdyn", "ovh", "gigahostno", "gandi", "dyn", "cloudflare"):
+        for identifier in ("spdyn", "ovh", "gigahostno", "gandi", "godaddy", "dyn", "cloudflare"):
             with self.subTest(provider=identifier):
                 manifest = self.manifests[identifier]
                 has_variants = bool(manifest.get("auth", {}).get("one_of"))

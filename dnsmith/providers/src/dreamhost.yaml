@@ -1,7 +1,7 @@
 # Quelle fuer providers/dreamhost.yaml - von Hand gepflegt.
 # Nach jeder Aenderung: python3 tools/manifest_merge.py
 name: DreamHost
-description: US-Hoster. DNS-Einträge werden über die Panel-API geändert.
+description: US-Hoster. DNS-Einträge werden über die DreamHost-API geändert.
 website: https://www.dreamhost.com
 categories:
 - dns_provider
@@ -15,13 +15,14 @@ capabilities:
   ttl: false
   proxy: false
 rate_limit:
-  note: DreamHost drosselt einzelne API-Befehle je Nutzer, nennt aber keine konkreten Zahlen.
+  note: 300 Änderungen je Stunde und Konto, Abfragen bis zu 500 je Minute.
 fields:
 - id: key
   type: secret
   label: API-Key
   required: true
-  help: 'Nicht dein Panel-Passwort. Im DreamHost-Panel auf der API-Seite mit "Generate a new API Key"
-    erzeugen. Der Key braucht die DNS-Funktionen dns-list_records, dns-add_record und dns-remove_record.
+  help: 'Nicht dein Panel-Passwort. Im DreamHost-Panel auf der Seite „API Keys“ erzeugen und für „DNS“
+    die Stufe „Full Access“ wählen. Ältere Keys gelten nicht mehr: DreamHost hat die frühere Schnittstelle
+    abgeschaltet.
 
     '

@@ -33,6 +33,9 @@ request:
   success:
     status:
     - 200
+  failures:
+    nohost: not_found
+    badauth: auth
 fields:
 - id: password
   type: secret
@@ -47,9 +50,8 @@ notes:
   Eintrags ein, du musst ihn nicht zweimal angeben.
 
   '
-- 'dnsHome dokumentiert keine Antworttexte für Erfolg und Misserfolg. DNSmith wertet deshalb den
-  HTTP-Status aus: Ein falsches Passwort führt zu einer abgelehnten Anmeldung und wird dadurch zuverlässig
-  erkannt. Ein inhaltlicher Fehler bei gültiger Anmeldung kann jedoch unbemerkt als Erfolg durchgehen —
-  im Zweifel im Mitgliederbereich nachsehen, welche Adresse dort steht.
+- 'dnsHome dokumentiert seine Antworttexte nicht. DNSmith erkennt einen unbekannten Hostnamen
+  ("nohost") und eine Anmeldung, die mit "badauth" oder HTTP 401 abgelehnt wird. Andere Fehler, die dnsHome
+  mit HTTP 200 beantwortet, können als Erfolg durchgehen — im Zweifel im Mitgliederbereich nachsehen, welche Adresse dort steht.
 
   '

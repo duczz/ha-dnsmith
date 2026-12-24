@@ -26,7 +26,8 @@ fields:
   label: API-Key
   required: true
   help: 'Der Schlüssel, der deinen API-Zugang identifiziert. Im netcup Customer Control Panel im API-Bereich
-    erzeugen; mehrere Keys sind möglich.
+    erzeugen; mehrere Keys sind möglich. Gemeint ist der Abschnitt „Legacy API Keys“, nicht der neuere
+    für CloudDNS.
 
     '
 - id: password
@@ -34,8 +35,14 @@ fields:
   label: API-Passwort
   required: true
   help: 'Ausdrücklich nicht dein Kontopasswort. netcup erlaubt genau ein API-Passwort pro Konto; es gilt
-    für alle deine API-Keys und wird ebenfalls im CCP im API-Bereich gesetzt.
+    für alle deine API-Keys und wird ebenfalls im CCP im API-Bereich erzeugt.
 
     '
+notes:
+- 'Gilt nur für Domains mit den bisherigen DNS-Einstellungen. netcup stellt Domains schrittweise auf CloudDNS
+  um; sie brauchen eine andere Schnittstelle, die DNSmith noch nicht unterstützt. Du erkennst sie im CCP
+  bei der Domain am Reiter „CloudDNS“ statt „DNS“.
+
+  '
 example:
   customer_number: '111111'

@@ -47,8 +47,17 @@ DYNDNS2_RESPONSES: dict[str, tuple[bool, str, str]] = {
     "911": (False, "provider_response", "Der Anbieter meldet eine Störung. Später erneut versuchen."),
 }
 
-MAX_RESPONSE_BYTES = 64 * 1024
+# How much of an answer is read at all. A lookup answers with a whole zone,
+# and a zone with a few hundred records is well past 64 KB: cut there, the
+# JSON was broken and the record could not be updated. Nothing this size ever
+# reaches a log or the interface — every message carries at most the first
+# 200 characters.
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 REQUEST_TIMEOUT = 20.0
+# How many pages of one list a lookup reads before it gives up. High enough
+# for any real zone, low enough that a provider whose paging never ends does
+# not keep an update running for good.
+MAX_LOOKUP_PAGES = 100
 
 
 @dataclass(frozen=True)
@@ -90,6 +99,8 @@ class HTTPCaller:
         guarded = ssrf.check_url(
             url, allow_http=self._allow_http if allow_http is None else allow_http
         )
+
+        url, params = _with_params(url, params)
 
         request_headers = dict(headers or {})
         request_headers.setdefault("User-Agent", USER_AGENT)
@@ -177,20 +188,67 @@ class HTTPCaller:
                 "Trage die endgültige Update-URL direkt ein.",
             )
 
-        body = response.content[:MAX_RESPONSE_BYTES].decode("utf-8", errors="replace")
-        return response.status_code, body
+        if len(response.content) > MAX_RESPONSE_BYTES:
+            # Said outright rather than cut off: half an answer is no answer,
+            # and "keine gültige JSON-Antwort" would blame the provider.
+            raise AdapterError(
+                "provider_response",
+                "Die Antwort des Anbieters ist größer als "
+                f"{MAX_RESPONSE_BYTES // (1024 * 1024)} MB und wurde nicht ausgewertet.",
+            )
+        return response.status_code, response.content.decode("utf-8", errors="replace")
+
+
+def _with_params(
+    url: str, params: dict[str, str] | None
+) -> tuple[str, dict[str, str] | None]:
+    """Add parameters to a URL without losing the ones already in it.
+
+    httpx replaces a URL's query with `params` as soon as there are any. The
+    update URL a user types in often carries its own — "?key=…" is how many
+    services hand it out — and that part silently disappeared from every
+    request.
+
+    A name that occurs in both is DNSmith's: "myip" in the URL is a leftover
+    from the example the user copied, the parameter is the current address.
+    A URL without a query, and a call without parameters, go through
+    untouched: signed requests depend on every byte of theirs.
+    """
+    if not params:
+        return url, None
+
+    base, hash_mark, fragment = url.partition("#")
+    address, question_mark, query = base.partition("?")
+    if not question_mark:
+        return url, params
+
+    import httpx
+
+    kept = [
+        part for part in query.split("&")
+        if part and urllib.parse.unquote_plus(part.partition("=")[0]) not in params
+    ]
+    kept.append(str(httpx.QueryParams(params)))
+    return f"{address}?{'&'.join(kept)}{hash_mark}{fragment}", None
 
 
 def _url_with_address(url: str, guarded: ssrf.GuardedURL, address=None) -> str:
     address = guarded.pinned_address if address is None else address
     literal = f"[{address}]" if isinstance(address, ipaddress.IPv6Address) else str(address)
-    # Swap only the host part; path, query and fragment are untouched.
-    return re.sub(
+    # Swap only the host part; path, query and fragment are untouched. The
+    # scheme may be written "HTTPS://": the guard accepts that, so it has to
+    # be pinned as well — and a URL that could not be pinned must never go
+    # out, because it would be resolved a second time, unchecked.
+    pinned, count = re.subn(
         r"^(?P<scheme>https?://)(?P<authority>[^/?#]+)",
         lambda match: f"{match.group('scheme')}{literal}:{guarded.port}",
-        url,
+        url.lstrip(),
         count=1,
+        flags=re.IGNORECASE,
     )
+    if not count:
+        raise AdapterError("config", "Die Update-Adresse ist ungültig.")
+    return pinned
 
 
 def _host_header(guarded: ssrf.GuardedURL) -> str:
@@ -450,10 +508,12 @@ class NativeAdapter:
             if mode in ("bearer", "header"):
                 template = candidate.get("format", "{token}")
                 value = render(template, context)
-                # An empty credential renders as "Bearer " — a header that is
-                # worse than no header, because the provider answers with an
-                # auth error the user cannot place.
-                if value.strip() and value.strip() not in ("Bearer", "Token"):
+                # An empty credential renders as "Bearer " or "sso-key :" — a
+                # header that is worse than no header, because the provider
+                # answers with an auth error the user cannot place. So every
+                # part the template names has to be there.
+                if value.strip() and all(render(part.group(0), context)
+                                         for part in PLACEHOLDER.finditer(template)):
                     headers[candidate.get("header", "Authorization")] = (
                         f"Bearer {value}" if mode == "bearer" else value
                     )
@@ -515,8 +575,41 @@ class NativeAdapter:
         elif step.get("body_type") == "form":
             form_body = _non_empty(step.get("body") or {}, context)
 
+        url = render(step["url"], context, quote=True)
+        paging = step.get("paging")
+        asked: set[str] = set()
+
+        for _ in range(MAX_LOOKUP_PAGES):
+            payload = self._lookup_page(
+                url, step, spec, params, headers, auth, json_body, form_body)
+            if payload is NOT_FOUND_404:
+                return NOT_FOUND_404
+
+            found = _select(payload, step["select"], context)
+            if found is not None or paging is None:
+                return found
+
+            following = _next_page(payload, paging, params)
+            # No next page, or one that was already read: the list is through
+            # and the entry is not in it.
+            if following is None or following in asked:
+                return None
+            asked.add(following)
+            params = {**params, paging["param"]: following}
+
+        # Not "missing": that would create the record a second time.
+        raise AdapterError(
+            "provider_response",
+            f"Der Anbieter hat nach {MAX_LOOKUP_PAGES} Seiten noch weitere Einträge "
+            "angekündigt. Der gesuchte Eintrag war bis dahin nicht dabei.",
+        )
+
+    def _lookup_page(self, url: str, step: dict[str, Any], spec: RequestSpec,
+                     params: dict[str, str], headers: dict[str, str],
+                     auth: dict[str, Any], json_body: Any, form_body: Any) -> Any:
+        """Fetch one page of a lookup and return the parsed answer."""
         status, body = self._caller.call(
-            render(step["url"], context, quote=True),
+            url,
             method=step.get("method", "GET"),
             params=params or None,
             headers=headers,
@@ -538,15 +631,13 @@ class NativeAdapter:
             )
 
         try:
-            payload = json.loads(body)
+            return json.loads(body)
         except ValueError as error:
             raise AdapterError(
                 "provider_response",
                 "Der Anbieter hat auf die Abfrage keine gültige JSON-Antwort geschickt.",
                 detail=body[:200],
             ) from error
-
-        return _select(payload, step["select"], context)
 
     # -- Probing -----------------------------------------------------------
 
@@ -1068,13 +1159,23 @@ def _drop_empty_keys(body: Any, keys: list[str]) -> Any:
     tells A and AAAA apart by which key showed up, not by a shared {rrtype}
     field the way most JSON-body providers do it.
 
-    Only a top-level dict is supported: nothing here needs more than that yet,
-    and reaching into nested objects or list items would make "which keys"
-    ambiguous in a way the manifest schema would have to grow to resolve.
+    The second case is an optional TTL: a number to every API that takes one,
+    so "" is not "use your default" but an invalid value.
+
+    A name counts at any depth. Several APIs wrap the record in a list
+    (Hostinger, Scaleway, Spaceship), and the key means the same there.
     """
-    if not keys or not isinstance(body, dict):
+    if not keys:
         return body
-    return {key: item for key, item in body.items() if not (key in keys and item == "")}
+    if isinstance(body, dict):
+        return {
+            key: _drop_empty_keys(item, keys)
+            for key, item in body.items()
+            if not (key in keys and isinstance(item, str) and item == "")
+        }
+    if isinstance(body, list):
+        return [_drop_empty_keys(item, keys) for item in body]
+    return body
 
 
 def _non_empty(mapping: dict[str, str], values: dict[str, Any]) -> dict[str, str]:
@@ -1111,6 +1212,25 @@ def _select(payload: Any, select: dict[str, Any], context: dict[str, Any]) -> An
             return entry.get(take)
 
     return None
+
+
+def _next_page(payload: Any, paging: dict[str, str], params: dict[str, str]) -> str | None:
+    """What to send for the page after this one, or None on the last page.
+
+    Two kinds of list. Most answers say it outright: a cursor, a timestamp or
+    a page number under `next`, empty on the last page. Others only say how
+    many pages there are (`pages`), and the next number is counted here.
+    """
+    if "pages" in paging:
+        try:
+            current = int(params.get(paging["param"], 1))
+            total = int(_json_path(payload, paging["pages"]) or 1)
+        except (TypeError, ValueError):
+            return None
+        return str(current + 1) if current < total else None
+
+    following = _json_path(payload, paging["next"])
+    return str(following) if following else None
 
 
 def _same(value: Any, wanted: str) -> bool:
@@ -1274,11 +1394,12 @@ def evaluate(spec: RequestSpec, status: int, body: str) -> UpdateOutcome:
 
 FAILURE_MESSAGES = {
     "auth": "Die Zugangsdaten wurden abgelehnt.",
-    "account": "Diese Funktion ist im gewählten Tarif nicht enthalten.",
+    # A locked account as well as a plan without DDNS; errors.py asks both.
+    "account": "Der Anbieter lässt dieses Konto das Update nicht ausführen.",
     "config": "Der Anbieter hat die Angaben als ungültig zurückgewiesen.",
     "not_found": "Den Eintrag gibt es beim Anbieter nicht.",
     "banned": "Der Anbieter hat den Zugang gesperrt.",
-    "rate_limit": "Der Anbieter hat zu viele Anfragen erhalten.",
+    "rate_limit": "Der Anbieter nimmt vorerst keine weiteren Updates an.",
     "provider_response": "Der Anbieter hat die Aktualisierung abgelehnt.",
     "ip": "Der Anbieter hat die übermittelte IP-Adresse abgelehnt.",
     "unknown": "Die Antwort des Anbieters war nicht zu deuten.",

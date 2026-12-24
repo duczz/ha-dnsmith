@@ -397,11 +397,45 @@
             ]
           },
           "omit_if_empty": {
-            "description": "JSON body keys to drop entirely, rather than send as \"\", when their templated value comes out empty. The default is to send \"\" — some providers read that as \"clear this field\" on purpose — so this exists for the opposite case: a provider that reads a family-specific key's mere presence as which record type is meant.",
+            "description": "JSON body keys to drop entirely, rather than send as \"\", when their templated value comes out empty. The default is to send \"\" — some providers read that as \"clear this field\" on purpose — so this exists for the opposite case: an optional number such as a TTL, where \"\" is not a value at all, or a provider that reads a family-specific key's mere presence as which record type is meant. A name counts at any depth of the body.",
             "type": "array",
             "items": {
               "type": "string"
             }
+          },
+          "paging": {
+            "description": "For a list the provider splits into pages: how to ask for the next one. Without it only the first page is searched, and a record on a later one is taken for missing. Name either next or pages.",
+            "type": "object",
+            "required": [
+              "param"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "param": {
+                "description": "Query parameter that selects the page.",
+                "type": "string"
+              },
+              "next": {
+                "description": "Dotted path to the value param takes for the next page: a cursor, a timestamp or a page number. Empty or absent on the last page.",
+                "type": "string"
+              },
+              "pages": {
+                "description": "Dotted path to the number of pages, for a list that counts them instead of naming the next one.",
+                "type": "string"
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "next"
+                ]
+              },
+              {
+                "required": [
+                  "pages"
+                ]
+              }
+            ]
           },
           "select": {
             "description": "How to find the value in the answer.",
@@ -538,6 +572,11 @@
             "boolean",
             "null"
           ]
+        },
+        "allow_empty": {
+          "description": "Leaving this field empty is an answer of its own, so an emptied field is not refilled with the default. Only a field that was not submitted at all still gets it.",
+          "type": "boolean",
+          "default": false
         },
         "options": {
           "description": "Required for type \"select\".",
@@ -743,7 +782,7 @@
           ]
         },
         "omit_if_empty": {
-          "description": "JSON body keys to drop entirely, rather than send as \"\", when their templated value comes out empty. The default is to send \"\" — some providers read that as \"clear this field\" on purpose — so this exists for the opposite case: a provider that reads a family-specific key's mere presence as which record type is meant.",
+          "description": "JSON body keys to drop entirely, rather than send as \"\", when their templated value comes out empty. The default is to send \"\" — some providers read that as \"clear this field\" on purpose — so this exists for the opposite case: an optional number such as a TTL, where \"\" is not a value at all, or a provider that reads a family-specific key's mere presence as which record type is meant. A name counts at any depth of the body.",
           "type": "array",
           "items": {
             "type": "string"

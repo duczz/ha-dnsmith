@@ -41,7 +41,7 @@ MESSAGES: dict[str, tuple[str, list[str]]] = {
         ],
     ),
     "rate_limit": (
-        "Das Anfragelimit des Anbieters ist erreicht.",
+        "Ein Limit des Anbieters ist erreicht.",
         ["Das Aktualisierungsintervall für diesen Eintrag verlängern."],
     ),
     "not_found": (

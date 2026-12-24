@@ -32,8 +32,8 @@ Kürzestes sinnvolles Intervall: 5m.
 
 > Als Benutzername verlangt dnsHome die vollständige Subdomain. DNSmith setzt dafür den Hostnamen des Eintrags ein, du musst ihn nicht zweimal angeben.
 
-> dnsHome dokumentiert keine Antworttexte für Erfolg und Misserfolg. DNSmith wertet deshalb den HTTP-Status aus: Ein falsches Passwort führt zu einer abgelehnten Anmeldung und wird dadurch zuverlässig erkannt. Ein inhaltlicher Fehler bei gültiger Anmeldung kann jedoch unbemerkt als Erfolg durchgehen — im Zweifel im Mitgliederbereich nachsehen, welche Adresse dort steht.
+> dnsHome dokumentiert seine Antworttexte nicht. DNSmith erkennt einen unbekannten Hostnamen ("nohost") und eine Anmeldung, die mit "badauth" oder HTTP 401 abgelehnt wird. Andere Fehler, die dnsHome mit HTTP 200 beantwortet, können als Erfolg durchgehen — im Zweifel im Mitgliederbereich nachsehen, welche Adresse dort steht.
 
 ---
 
-Stand: 16.09.2026.
+Stand: 24.12.2026.

@@ -43,7 +43,6 @@ ENDPOINTS = {
     "ddnss": "https://www.ddnss.de/upd.php",
     "desec": "https://update.dedyn.io/",
     "dnshome": "https://www.dnshome.de/dyndns.php",
-    "dnsomatic": "https://updates.dnsomatic.com/nic/update",
     "domeneshop": "https://api.domeneshop.no/v0/dyndns/update",
     "dyn": "https://members.dyndns.org/v3/update",
     "dynu": "https://api.dynu.com/nic/update",
@@ -396,12 +395,28 @@ class TestProviderQuirks(unittest.TestCase):
         send(manifest("he"), caller)
         self.assertEqual(caller.last["auth"], ("home.example.com", "sample-password"))
 
-    def test_dnsomatic_leaves_mx_and_wildcard_alone(self):
-        """Omitting them is not neutral: DNS-O-Matic resets them."""
-        caller = Caller()
-        send(manifest("dnsomatic"), caller)
-        for name in ("mx", "backmx", "wildcard"):
-            self.assertEqual(caller.last["params"][name], "NOCHG")
+    def outcome(self, identifier, body, status=200):
+        return send(manifest(identifier), Caller(status, body))
+
+    def test_dnshome_reports_an_unknown_name_with_http_200(self):
+        self.assertEqual(self.outcome("dnshome", "nohost").code, "not_found")
+        self.assertEqual(self.outcome("dnshome", "badauth").code, "auth")
+        self.assertTrue(self.outcome("dnshome", "good 203.0.113.7").ok)
+
+    def test_ddnss_refusals_are_told_apart(self):
+        """All but the flood lock arrive as an HTML page with HTTP 200."""
+        page = "<html><body>Error Occurred While Processing Request :<br>{}</body></html>"
+        for status, text, code in (
+            (200, page.format("nohost"), "not_found"),
+            (200, page.format("ucount"), "rate_limit"),
+            (200, page.format("Benutzer Account gesperrt"), "account"),
+            (503, "Sie wurden für kurze Zeit gesperrt, grund: flooding (too many requests).",
+             "rate_limit"),
+        ):
+            with self.subTest(text=text):
+                outcome = self.outcome("ddnss", text, status)
+                self.assertEqual(outcome.code, code)
+                self.assertNotIn("Tarif", outcome.message)
 
     def test_ddnss_does_not_answer_in_the_dyndns2_vocabulary(self):
         data = manifest("ddnss")
@@ -454,7 +469,6 @@ class TestRestProviderQuirks(unittest.TestCase):
         caller = Caller()
         send(manifest("gandi"), caller)
         self.assertEqual(caller.last["headers"]["Authorization"], "Bearer sample-pat")
-        self.assertNotIn("X-Api-Key", caller.last["headers"])
 
     def test_gandi_falls_back_to_the_api_key(self):
         data = manifest("gandi")
@@ -465,16 +479,32 @@ class TestRestProviderQuirks(unittest.TestCase):
             ipv4="203.0.113.7", hostname="home.example.com",
             domain="example.com", owner="home",
         )
-        self.assertEqual(caller.last["headers"]["X-Api-Key"], "sample-key")
-        self.assertNotIn("Authorization", caller.last["headers"])
+        self.assertEqual(caller.last["headers"]["Authorization"], "Apikey sample-key")
 
-    def test_godaddy_uses_its_own_authorization_format(self):
-        """sso-key key:secret — not Bearer, not basic."""
+    def godaddy(self, **values):
         caller = Caller()
-        send(manifest("godaddy"), caller)
-        self.assertEqual(
-            caller.last["headers"]["Authorization"], "sso-key sample-key:sample-secret")
-        self.assertEqual(caller.last["json_body"], [{"data": "203.0.113.7"}])
+        NativeAdapter(caller=caller).update_declarative(
+            manifest("godaddy")["request"], values, ipv4="203.0.113.7",
+            hostname="home.example.com", domain="example.com", owner="home",
+        )
+        return caller.last
+
+    def test_godaddy_prefers_the_token(self):
+        sent = self.godaddy(personal_access_token="pat", key="k", secret="s")
+        self.assertEqual(sent["headers"]["Authorization"], "Bearer pat")
+        self.assertEqual(sent["json_body"], [{"data": "203.0.113.7"}])
+
+    def test_godaddy_records_saved_with_key_and_secret_keep_working(self):
+        """sso-key key:secret — not Bearer, not basic."""
+        sent = self.godaddy(key="sample-key", secret="sample-secret")
+        self.assertEqual(sent["headers"]["Authorization"], "sso-key sample-key:sample-secret")
+
+    def test_half_a_credential_is_not_sent(self):
+        """"sso-key k:" would come back as a refusal nobody can place."""
+        for values in ({}, {"key": "k"}, {"secret": "s"}):
+            with self.subTest(values=values), self.assertRaises(AdapterError) as caught:
+                self.godaddy(**values)
+            self.assertEqual(caught.exception.code, "auth")
 
     def test_servercow_sends_the_apex_as_an_empty_name(self):
         """"@" would create a record literally called "@"."""

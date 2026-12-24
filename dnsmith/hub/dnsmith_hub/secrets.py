@@ -13,17 +13,24 @@ leave a half-file that loses every credential at once.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import stat
 import tempfile
 import threading
 from pathlib import Path
 
+logger = logging.getLogger("dnsmith.hub")
+
 SECRET_FILE_MODE = 0o600
 SECRET_DIR_MODE = 0o700
 
 # Shown instead of a value. Long enough to be obviously deliberate.
 MASK = "••••••••"
+
+
+class SecretsUnreadable(RuntimeError):
+    """The stored credentials could not be read, so they must not be written."""
 
 
 class SecretStore:
@@ -33,6 +40,7 @@ class SecretStore:
         self._path = Path(path)
         self._secrets: dict[str, dict[str, str]] = {}
         self._loaded = False
+        self._load_error: str | None = None
         # `probe()` reads this directly, bypassing ConfigStore's lock, while
         # create_record/update_record write through it from the event-loop
         # thread — needs its own lock, not just the store's.
@@ -41,10 +49,33 @@ class SecretStore:
     # -- reading -----------------------------------------------------------
 
     def load(self) -> None:
+        """Read the credentials, or record why they could not be read.
+
+        The same rule as for the configuration (store.py): an error here used
+        to end the process, the add-on restarted for ever, and the interface
+        that could have said why never came up. The file is left as it is, and
+        nothing is written over it while the error stands.
+        """
+        with self._lock:
+            self._load_error = None
+            try:
+                self._read()
+            except Exception as error:  # noqa: BLE001 - every cause has the same remedy
+                self._secrets = {}
+                self._load_error = _describe_load_failure(self._path, error)
+            self._loaded = True
+
+    @property
+    def load_error(self) -> str | None:
+        """Why the credentials are not the ones on disk, if they are not."""
+        with self._lock:
+            self._ensure_loaded()
+            return self._load_error
+
+    def _read(self) -> None:
         with self._lock:
             if not self._path.is_file():
                 self._secrets = {}
-                self._loaded = True
                 return
 
             self._warn_on_loose_permissions()
@@ -59,7 +90,6 @@ class SecretStore:
                 for record_id, fields in secrets.items()
                 if isinstance(fields, dict)
             }
-            self._loaded = True
 
     def _ensure_loaded(self) -> None:
         if not self._loaded:
@@ -123,18 +153,43 @@ class SecretStore:
                 else:
                     current[field_id] = value
 
-            if current:
-                self._secrets[record_id] = current
-            else:
-                self._secrets.pop(record_id, None)
+            self._replace(record_id, current)
 
+    def restore(self, record_id: str, values: dict[str, str]) -> None:
+        """Put a record's credentials back after its change could not be saved.
+
+        Memory first and in any case: the disk is what just failed, so a
+        second failure there is likely, and it must not hide the first one.
+        """
+        with self._lock:
+            if self.for_record(record_id) == values:
+                return
+            try:
+                self._replace(record_id, values)
+            except OSError as error:
+                logger.warning("credentials could not be restored on disk: %s", error)
+                if values:
+                    self._secrets[record_id] = dict(values)
+                else:
+                    self._secrets.pop(record_id, None)
+
+    def _replace(self, record_id: str, values: dict[str, str]) -> None:
+        """Swap one record's credentials and save, or change nothing at all."""
+        before = self._secrets
+        self._secrets = {key: item for key, item in before.items() if key != record_id}
+        if values:
+            self._secrets[record_id] = dict(values)
+        try:
             self.save()
+        except BaseException:
+            self._secrets = before
+            raise
 
     def forget(self, record_id: str) -> None:
         with self._lock:
             self._ensure_loaded()
-            if self._secrets.pop(record_id, None) is not None:
-                self.save()
+            if record_id in self._secrets:
+                self._replace(record_id, {})
 
     def forget_fields(self, record_id: str, field_ids: set[str]) -> None:
         """Drop specific fields, independent of what a caller submitted.
@@ -156,13 +211,8 @@ class SecretStore:
                 if current.pop(field_id, None) is not None:
                     changed = True
 
-            if not changed:
-                return
-            if current:
-                self._secrets[record_id] = current
-            else:
-                self._secrets.pop(record_id, None)
-            self.save()
+            if changed:
+                self._replace(record_id, current)
 
     def retain_only(self, record_ids: set[str]) -> list[str]:
         """Drop secrets whose record no longer exists.
@@ -173,6 +223,8 @@ class SecretStore:
         """
         with self._lock:
             self._ensure_loaded()
+            if self._load_error:
+                return []
             orphans = [record_id for record_id in self._secrets if record_id not in record_ids]
             for record_id in orphans:
                 del self._secrets[record_id]
@@ -182,6 +234,9 @@ class SecretStore:
 
     def save(self) -> None:
         with self._lock:
+            if self._load_error:
+                raise SecretsUnreadable(self._load_error)
+
             self._path.parent.mkdir(parents=True, exist_ok=True)
             os.chmod(self._path.parent, SECRET_DIR_MODE)
 
@@ -220,3 +275,22 @@ class SecretStore:
             # by other users is worth fixing immediately, and the add-on is
             # the only legitimate writer.
             os.chmod(self._path, SECRET_FILE_MODE)
+
+
+def _describe_load_failure(path: Path, error: Exception) -> str:
+    """Say what is wrong without repeating anything the file contains."""
+    if isinstance(error, json.JSONDecodeError):
+        detail = (
+            f"Die Datei ist keine gültige JSON-Datei (Zeile {error.lineno}, "
+            f"Spalte {error.colno})."
+        )
+    elif isinstance(error, OSError):
+        detail = f"Die Datei lässt sich nicht öffnen ({type(error).__name__})."
+    else:
+        detail = "Der Inhalt passt nicht zum erwarteten Format."
+
+    return (
+        f"Die gespeicherten Zugangsdaten konnten nicht gelesen werden. {detail} "
+        f"DNSmith hat die Datei unverändert gelassen: {path}. Solange dieser "
+        f"Hinweis steht, wird nichts gespeichert und nichts aktualisiert."
+    )

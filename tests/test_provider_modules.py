@@ -1,6 +1,6 @@
 """The providers that could not stay data, and why.
 
-Eleven of sixty-five need a module. Each of these tests names the reason in its own
+Eleven of sixty-four need a module. Each of these tests names the reason in its own
 docstring, because "this one has a module" is only defensible as long as the
 reason is written down and still true — a module whose reason has evaporated
 should go back to being a manifest.
@@ -157,51 +157,122 @@ class TestPorkbun(unittest.TestCase):
 
 
 class TestDreamhost(unittest.TestCase):
-    """DreamHost has no update: a record is removed and a new one added."""
+    """DreamHost answers a write with a task, not with a result."""
 
     VALUES = {"key": "dh-key"}
+    OLD = ('{"data": [{"name": "home", "domain": "home.example.com", "type": "A",'
+           ' "value": "198.51.100.1", "fields": {"ip": "198.51.100.1"},'
+           ' "isProtected": false, "managedBy": null}]}')
+    DONE = (202, '{"taskId": "928144", "status": "success"}')
+    WAITING = '{"taskId": "928144", "status": "scheduled", "completedAt": null}'
 
-    def test_remove_comes_before_add(self):
-        """Adding first would simply be refused as a duplicate."""
-        caller = Scripted(
-            '{"result": "success", "data": [{"record": "home.example.com", "type": "A",'
-            ' "value": "198.51.100.1", "editable": "1"}]}',
-            '{"result": "success"}',
-            '{"result": "success"}',
-        )
-        outcome = run("dreamhost", self.VALUES, caller)
+    def update(self, caller, ctx=None, **kwargs):
+        from dnsmith_hub.adapters.providers import dreamhost
 
-        self.assertTrue(outcome.ok)
-        commands = [call["params"]["cmd"] for call in caller.calls]
-        self.assertEqual(commands, ["dns-list_records", "dns-remove_record", "dns-add_record"])
+        kwargs.setdefault("sleep", lambda seconds: None)
+        return dreamhost.update(support.Api(caller), self.VALUES, ctx or context(), **kwargs)
+
+    def failure(self, *answers, **kwargs):
+        with self.assertRaises(AdapterError) as caught:
+            self.update(Scripted(*answers), **kwargs)
+        return caught.exception
+
+    def test_an_existing_record_is_changed_by_its_listed_value(self):
+        caller = Scripted(self.OLD, self.DONE)
+        self.assertTrue(self.update(caller).ok)
+
+        listing, write = caller.calls
+        self.assertEqual(listing["url"], "https://api.dreamhost.com/v1/dns/example.com")
+        self.assertEqual(listing["params"], {"name": "home", "type": "A"})
+        self.assertEqual(listing["headers"]["Authorization"], "Bearer dh-key")
+        self.assertEqual((write["method"], write["url"]), ("PUT", listing["url"]))
+        self.assertEqual(write["json_body"], {
+            "currentRecord": {"name": "home", "type": "A", "value": "198.51.100.1"},
+            "newRecord": {"name": "home", "type": "A", "fields": {"ip": "203.0.113.7"}},
+        })
+
+    def test_a_missing_record_is_created(self):
+        caller = Scripted('{"data": []}', self.DONE)
+        self.assertTrue(self.update(caller).ok)
+        self.assertEqual(caller.last["method"], "POST")
+        self.assertEqual(caller.last["json_body"], {
+            "records": [{"name": "home", "type": "A", "fields": {"ip": "203.0.113.7"}}]})
+
+    def test_the_apex_is_named_with_an_at_sign(self):
+        caller = Scripted('{"data": []}', self.DONE)
+        self.update(caller, context(owner="@"))
+        self.assertEqual(caller.calls[0]["params"]["name"], "@")
+        self.assertEqual(caller.last["json_body"]["records"][0]["name"], "@")
 
     def test_an_unchanged_record_is_not_rewritten(self):
+        """The same IPv6 address may be written differently in the listing."""
         caller = Scripted(
-            '{"result": "success", "data": [{"record": "home.example.com", "type": "A",'
-            ' "value": "203.0.113.7", "editable": "1"}]}')
-        outcome = run("dreamhost", self.VALUES, caller)
-
-        self.assertTrue(outcome.ok)
+            '{"data": [{"name": "home", "type": "AAAA", "value": "198.51.100.1"},'
+            ' {"name": "home", "type": "AAAA", "value": "2001:0DB8:0:0:0:0:0:1"}]}')
+        self.assertTrue(self.update(caller, context(ipv6=True)).ok)
         self.assertEqual(len(caller.calls), 1)
 
     def test_a_record_dreamhost_manages_itself_is_refused_with_a_reason(self):
-        caller = Scripted(
-            '{"result": "success", "data": [{"record": "home.example.com", "type": "A",'
-            ' "value": "198.51.100.1", "editable": "0"}]}')
-        with self.assertRaises(AdapterError) as caught:
-            run("dreamhost", self.VALUES, caller)
-        self.assertEqual(caught.exception.code, "config")
-        self.assertIn("nicht änderbar", caught.exception.message)
+        protected = self.OLD.replace("false", "true")
+        for answers in ((protected,), (self.OLD, (403, '{"code": "dns_record_protected"}'))):
+            with self.subTest(answers=len(answers)):
+                error = self.failure(*answers)
+                self.assertEqual(error.code, "config")
+                self.assertIn("nicht änderbar", error.message)
 
-    def test_every_call_carries_a_fresh_unique_id(self):
-        """It is DreamHost's replay guard, so reusing one would be wrong."""
-        caller = Scripted(
-            '{"result": "success", "data": []}',
-            '{"result": "success"}',
-        )
-        run("dreamhost", self.VALUES, caller)
-        ids = [call["params"]["unique_id"] for call in caller.calls]
-        self.assertEqual(len(set(ids)), len(ids))
+    def test_success_waits_for_the_task(self):
+        caller = Scripted(self.OLD, (202, self.WAITING), self.WAITING, self.DONE[1])
+        self.assertTrue(self.update(caller).ok)
+        self.assertEqual([call["url"] for call in caller.calls[2:]],
+                         ["https://api.dreamhost.com/v1/tasks/928144"] * 2)
+
+    def test_a_task_that_failed_is_not_a_success(self):
+        for state in ("failure", "died", "killed", "canceled"):
+            with self.subTest(state=state):
+                error = self.failure(
+                    self.OLD, (202, self.WAITING), self.WAITING.replace("scheduled", state))
+                self.assertEqual(error.code, "provider_response")
+
+    def test_a_failed_question_about_the_task_is_not_a_refusal(self):
+        """The change was accepted, so the record may be set all the same."""
+        from dnsmith_hub.scheduler import REFUSED_CODES
+
+        for status, code in ((401, "unauthorized"), (403, "forbidden"),
+                             (404, "task_not_found"), (429, "rate_limit_exceeded")):
+            with self.subTest(status=status):
+                error = self.failure(
+                    self.OLD, (202, self.WAITING), (status, json.dumps({"code": code})))
+                self.assertNotIn(error.code, REFUSED_CODES)
+                self.assertIn("angenommen", error.message)
+                self.assertIn(code, error.detail)
+
+    def test_a_task_that_never_ends_is_a_timeout(self):
+        """It may still go through, so it must not read as refused."""
+        from unittest import mock
+        from dnsmith_hub.adapters.providers import dreamhost
+
+        with mock.patch.object(dreamhost, "POLL_BUDGET", 0.0):
+            error = self.failure(self.OLD, (202, self.WAITING))
+        self.assertEqual(error.code, "timeout")
+
+    def test_refusals_are_told_apart(self):
+        for status, code, expected, word in (
+            (401, "unauthorized", "auth", "früheren Schnittstelle"),
+            (403, "forbidden", "auth", "Full Access"),
+            (404, "domain_not_found", "not_found", "Domain"),
+            (429, "rate_limit_exceeded", "rate_limit", "zu viele"),
+            (503, "service_unavailable", "provider_response", "503"),
+        ):
+            with self.subTest(status=status):
+                error = self.failure((status, json.dumps({"code": code})))
+                self.assertEqual(error.code, expected)
+                self.assertIn(word, error.message)
+
+    def test_a_name_that_is_already_an_alias_is_explained(self):
+        error = self.failure(
+            '{"data": []}', (409, '{"code": "dns_record_coexistence_not_allowed"}'))
+        self.assertEqual(error.code, "config")
+        self.assertIn("CNAME", error.message)
 
 
 class TestDnspod(unittest.TestCase):
@@ -272,6 +343,20 @@ class TestHetzner(unittest.TestCase):
         self.assertEqual(caught.exception.code, "provider_response")
         self.assertIn("conflict", caught.exception.detail)
 
+    def test_a_failed_question_about_the_action_is_not_a_refusal(self):
+        from dnsmith_hub.adapters.providers import hetzner
+        from dnsmith_hub.scheduler import REFUSED_CODES
+
+        for status in (401, 404, 429):
+            with self.subTest(status=status), self.assertRaises(AdapterError) as caught:
+                hetzner.update(
+                    support.Api(Scripted('{"rrset": {}}',
+                                         '{"action": {"id": 9, "status": "running"}}',
+                                         (status, "{}"))),
+                    self.VALUES, context(), sleep=lambda seconds: None)
+            self.assertNotIn(caught.exception.code, REFUSED_CODES)
+            self.assertIn("angenommen", caught.exception.message)
+
     def test_a_missing_rrset_is_created(self):
         caller = Scripted((404, '{"error": {"code": "not_found"}}'),
                           '{"action": {"id": 1, "status": "success"}}')
@@ -280,6 +365,12 @@ class TestHetzner(unittest.TestCase):
         self.assertTrue(outcome.ok)
         self.assertTrue(caller.calls[1]["url"].endswith("/v1/zones/example.com/rrsets"))
         self.assertEqual(caller.calls[1]["json_body"]["records"], [{"value": "203.0.113.7"}])
+
+    def test_an_empty_ttl_is_not_sent_as_text(self):
+        """Hetzner takes a number or null, and null is the zone's own value."""
+        caller = Scripted((404, "{}"), '{"action": {"id": 1, "status": "success"}}')
+        run("hetzner", {**self.VALUES, "ttl": ""}, caller)
+        self.assertIsNone(caller.calls[1]["json_body"]["ttl"])
 
     def test_the_apex_is_addressed_as_at_not_as_nothing(self):
         caller = Scripted('{"rrset": {"records": []}}',
@@ -357,7 +448,7 @@ class TestOvh(unittest.TestCase):
         outcome = run("ovh", self.DYNHOST, caller)
 
         self.assertTrue(outcome.ok)
-        self.assertEqual(caller.calls[0]["url"], "https://www.ovh.com/nic/update")
+        self.assertEqual(caller.calls[0]["url"], "https://dns.eu.ovhapis.com/nic/update")
         self.assertEqual(caller.calls[0]["params"]["system"], "dyndns")
 
     def test_dynhost_badauth_is_an_auth_error_despite_http_200(self):

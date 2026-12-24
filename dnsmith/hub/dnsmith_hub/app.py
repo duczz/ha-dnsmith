@@ -63,6 +63,9 @@ def build_service() -> Service:
     registry.load()
     logger.info("loaded %d providers", len(registry))
 
+    # Both remember a file they cannot read instead of raising: the add-on
+    # comes up, and the interface says what is wrong (store.load_error covers
+    # the credentials too).
     secret_store = SecretStore(data_dir / "secrets.json")
     secret_store.load()
 

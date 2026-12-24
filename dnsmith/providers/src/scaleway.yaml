@@ -35,6 +35,8 @@ request:
         - data: '{ip}'
           name: '{owner}'
           ttl: '{ttl}'
+  omit_if_empty:
+  - ttl
   success:
     status:
     - 200
@@ -50,5 +52,5 @@ fields:
 - id: ttl
   type: integer
   label: TTL
-  placeholder: '300'
-  help: Sekunden. Leer lassen überlässt Scaleway den Standard.
+  default: 3600
+  help: Sekunden. Leer gelassen gilt 3600.

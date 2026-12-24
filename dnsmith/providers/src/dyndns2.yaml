@@ -27,6 +27,8 @@ fields:
   required: true
   help: 'Die vollständige Update-Adresse des Anbieters, zum Beispiel https://dyndns.example.com/nic/update.
     Steht in dessen DynDNS-Dokumentation.
+    Enthält die Adresse einen Schlüssel (?key=…), wird er im Export ohne Zugangsdaten geschwärzt. In der
+    gespeicherten Konfiguration steht er im Klartext.
 
     '
   placeholder: https://dyndns.example.com/nic/update

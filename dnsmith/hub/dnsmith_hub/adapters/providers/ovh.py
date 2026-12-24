@@ -27,7 +27,7 @@ from ..base import AdapterError
 from ..native import interpret_dyndns2
 from .support import Api, Context, succeeded
 
-DYNHOST = "https://www.ovh.com/nic/update"
+DYNHOST = "https://dns.eu.ovhapis.com/nic/update"
 
 # OVH names its regions rather than its hosts. The names are what the user
 # sees in their account, so the form takes those and the mapping lives here.

@@ -126,6 +126,11 @@ class Record(BaseModel):
     created_at: str | None = None
     updated_at: str | None = None
 
+    @field_validator("domain", "owner")
+    @classmethod
+    def _without_root_dot(cls, value: str) -> str:
+        return strip_root_dot(value)
+
     @property
     def fqdn(self) -> str:
         return build_fqdn(self.owner, self.domain)
@@ -141,6 +146,16 @@ class DnsmithConfig(BaseModel):
     config_version: int = CONFIG_VERSION
     settings: GlobalSettings = Field(default_factory=GlobalSettings)
     records: list[Record] = Field(default_factory=list)
+
+
+def strip_root_dot(name: str) -> str:
+    """ "example.com." is "example.com".
+
+    The dot is correct DNS notation and is what a zone file shows, so people
+    paste it. Sent on, it ended up in the middle of a host name or in the path
+    of an API call. The record ID never contained it.
+    """
+    return name.rstrip(".")
 
 
 def build_fqdn(owner: str, domain: str) -> str:

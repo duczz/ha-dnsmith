@@ -2,6 +2,90 @@
 
 Alle nennenswerten Änderungen an diesem Projekt werden hier festgehalten.
 
+## [Unveröffentlicht]
+
+### Neu
+- **Wildcard für die ganze Domain:** Als Subdomain ist jetzt `*` möglich,
+  sofern der Anbieter solche Einträge unterstützt.
+- **GoDaddy:** Anmeldung mit Personal Access Token. GoDaddy hat das bisherige
+  Schlüsselpaar für Domains abgekündigt („through 2026“). Bestehende Einträge
+  laufen weiter, solange GoDaddy es annimmt.
+
+### Entfernt
+- **DNS-O-Matic:** Der Dienst ist abgeschaltet. Ein vorhandener Eintrag wird als
+  unbekannter Anbieter angezeigt und lässt sich löschen. Wer DNS-O-Matic für
+  OpenDNS genutzt hat, legt den Eintrag direkt mit dem Anbieter „OpenDNS“ an.
+
+### Behoben
+- **DreamHost:** DNSmith nutzt jetzt die neue Schnittstelle, die alte gibt es
+  nicht mehr. **Dafür ist ein neuer API-Key nötig** (für „DNS“ die Stufe
+  „Full Access“), alte Keys lehnt DreamHost ab. Als aktualisiert gilt ein Eintrag
+  erst, wenn DreamHost die Änderung ausgeführt hat.
+- **dnsHome.de:** Ein dort unbekannter Hostname wurde als erfolgreiches Update
+  gemeldet. Er wird jetzt als Fehler angezeigt.
+- **DDNSS.de:** Ein unbekannter Host, ein gesperrtes Konto und ein erreichtes
+  Anfrage- oder Tageslimit werden erkannt und erklärt. Das Formular fragt
+  nach „Update-Benutzername“ und „Update-Passwort“; die Anmeldung der Website
+  funktioniert dort nicht.
+- **Scaleway:** Ohne TTL kann Scaleway die Änderung ablehnen. Bleibt das Feld
+  leer, gilt jetzt 3600. Bestehende Einträge ohne TTL einmal öffnen und
+  speichern.
+- **netcup:** Das Formular weist darauf hin, dass Domains mit CloudDNS noch nicht
+  unterstützt werden.
+- **Hetzner:** Scheitert nur die Nachfrage, ob eine angenommene Änderung
+  ausgeführt wurde, steht das jetzt so da und nicht mehr als Ablehnung.
+- **OVH DynHost und Gandi:** OVH-Updates gehen an die aktuelle Adresse aus der
+  Anleitung, der alte Gandi-API-Key wird so gesendet, wie Gandi es dokumentiert.
+- **Leere TTL:** Bei bunny.net, Gandi, Hostinger, name.com, Servercow,
+  Spaceship, Vercel und Vultr ging ein leer gelassenes TTL-Feld als
+  ungültiger Leerwert an den Anbieter, bei Hetzner beim ersten Anlegen. Jetzt
+  gilt dann der Standardwert des Anbieters.
+- **Zonen mit vielen Einträgen:** Bei Aliyun, Linode, name.com, Vercel und
+  Vultr suchte DNSmith den Eintrag nur auf der ersten Seite der Liste und legte
+  ihn sonst ein zweites Mal an. Jetzt werden alle Seiten gelesen. Antworten
+  über 64 KB werden nicht mehr abgeschnitten.
+- **IPv4 und IPv6 getrennt behandelt:** Schlägt bei Anbietern mit einem Aufruf
+  je Adressfamilie nur eine der beiden fehl, wird die andere trotzdem
+  geschrieben und nicht bei jedem Versuch erneut gesendet. Ausnahme: Ist
+  unklar, ob ein IPv4-Update angekommen ist, geht IPv6 noch einmal mit, weil
+  manche Anbieter es dabei löschen. Eine neue
+  Adresse wartet auch nicht mehr mit, wenn der Anbieter nur die andere Familie
+  ablehnt (bisher bis zu 2 Stunden). Die technischen Details nennen die betroffene
+  Familie.
+- **Gelöschte zweite Adresse:** Manche Anbieter löschen IPv6, wenn sie nur von
+  IPv4 hören. War IPv6 in dem Moment nicht ermittelbar, blieb das unbemerkt.
+  Es wird jetzt nachgesendet, sobald die Adresse wieder bekannt ist.
+- **Status während der Abklingzeit:** Wartet eine Änderung auf das Ende der
+  Abklingzeit, steht dort „wartet auf Abklingzeit“ mit Uhrzeit statt „aktuell“.
+- **Keine überflüssigen Updates nach einem Ausfall der IP-Ermittlung:** Ist die
+  Adresse danach dieselbe, wird nichts mehr gesendet.
+- **Einstellungen wirken sofort:** Ein kürzeres Prüfintervall oder eine andere
+  IP-Quelle gilt ab dem nächsten Durchgang, nicht erst nach Ablauf des alten
+  Intervalls.
+- **Eigene Update-URL:** Parameter, die schon in der URL stehen (`?key=…`),
+  gingen beim Aufruf verloren. Beim eigenen HTTP-Provider lassen sich die
+  Parameternamen für IPv4, IPv6 und Hostname jetzt wirklich leer lassen.
+- **Formulare bleiben stehen:** Ein fertiges Update oder die regelmäßige
+  Aktualisierung der Übersicht ersetzt kein geöffnetes Formular mehr.
+  Ein Doppelklick auf „Eintrag anlegen“ sendet nur eine Anfrage.
+- **Beschädigte `secrets.json`:** DNSmith startet trotzdem, zeigt den Grund an
+  und lässt die Datei unverändert, statt in einer Neustartschleife zu hängen.
+- **Unbekannter Anbieter:** Ein Eintrag, dessen Anbieter diese Version nicht
+  kennt, legt nicht mehr die ganze Übersicht lahm. Er lässt sich ansehen und
+  löschen.
+- **Speichern schlägt fehl:** Eine Änderung, die nicht geschrieben werden
+  konnte (etwa bei voller Platte), gilt auch im laufenden Betrieb nicht.
+- **Kleinere Korrekturen:** Ein Punkt am Ende von Domain oder Subdomain wird
+  entfernt. Werte mit falschem Typ lehnt die API ab, statt sie zu speichern.
+  Ein fehlgeschlagener Eintrag behält während der Abklingzeit seine Begründung.
+
+### Sicherheit
+- **Schlüssel in der Update-URL:** Im Export ohne Zugangsdaten sind die Werte
+  hinter dem `?` jetzt geschwärzt, ebenso mögliche Schlüssel im Pfad.
+  Erkennbare Schlüssel erscheinen auch nicht mehr im Protokoll und in Fehlermeldungen.
+- **Schutz vor Adressen im lokalen Netz:** Veraltete lokale IPv6-Adressen
+  (`fec0::/10`) sind jetzt ebenfalls gesperrt.
+
 ## [0.1.6] - 2026-11-29
 
 ### Neu

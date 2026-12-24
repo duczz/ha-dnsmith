@@ -58,6 +58,8 @@ request:
     Name: '{subdomain}'
     Value: '{ip}'
     Ttl: '{ttl}'
+  omit_if_empty:
+  - Ttl
   success:
     status:
     - 204
@@ -79,6 +81,8 @@ create:
     Name: '{subdomain}'
     Value: '{ip}'
     Ttl: '{ttl}'
+  omit_if_empty:
+  - Ttl
   success:
     status:
     - 201

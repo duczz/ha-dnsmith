@@ -20,7 +20,7 @@ import urllib.parse
 from typing import Any
 
 from ..base import AdapterError
-from .support import Api, Context, succeeded
+from .support import Api, Context, ask_after_accept, succeeded
 
 BASE = "https://api.hetzner.cloud/v1"
 
@@ -50,7 +50,7 @@ def update(api: Api, values: dict[str, Any], ctx: Context, *, sleep=time.sleep):
         answer = api.json(
             f"{BASE}/zones/{_quote(ctx.domain)}/rrsets",
             method="POST",
-            json_body={"name": name, "type": ctx.rrtype, "ttl": values.get("ttl"),
+            json_body={"name": name, "type": ctx.rrtype, "ttl": values.get("ttl") or None,
                        "records": [{"value": ctx.ip}]},
             expect=(200, 201, 202),
         )
@@ -80,7 +80,9 @@ def _await_action(api: Api, answer: Any, sleep) -> None:
     deadline = time.monotonic() + POLL_BUDGET
     while time.monotonic() < deadline:
         sleep(POLL_INTERVAL)
-        current = (api.json(f"{BASE}/zones/actions/{action['id']}") or {}).get("action") or {}
+        answer = ask_after_accept(
+            "Hetzner", lambda: api.json(f"{BASE}/zones/actions/{action['id']}"))
+        current = (answer or {}).get("action") or {}
         _raise_if_failed(current)
         if current.get("status") != "running":
             return

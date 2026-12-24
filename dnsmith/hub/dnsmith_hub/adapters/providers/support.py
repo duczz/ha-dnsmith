@@ -21,6 +21,7 @@ manifest should have carried it.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -116,6 +117,25 @@ class Api:
                 "Der Anbieter hat keine gültige JSON-Antwort geschickt.",
                 detail=body[:200],
             ) from error
+
+
+def ask_after_accept(provider: str, ask: Callable[[], Any]) -> Any:
+    """Ask what became of a change the provider has already accepted.
+
+    A refusal here is about the question, not about the change: "too many
+    requests" or "no such task" would otherwise read as if nothing had been
+    written, and the record may well be set by now. So whatever goes wrong
+    comes out as an unclear result.
+    """
+    try:
+        return ask()
+    except AdapterError as error:
+        raise AdapterError(
+            "provider_response",
+            f"{provider} hat die Änderung angenommen, aber nicht mitgeteilt, ob sie "
+            "ausgeführt wurde. Der Eintrag kann trotzdem gesetzt worden sein.",
+            detail=" ".join(filter(None, (error.message, error.detail))),
+        ) from error
 
 
 def succeeded(message: str = "Der Eintrag wurde aktualisiert.") -> UpdateOutcome:

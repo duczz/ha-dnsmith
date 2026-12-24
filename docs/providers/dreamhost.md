@@ -2,7 +2,7 @@
 
 # DreamHost
 
-US-Hoster. DNS-Einträge werden über die Panel-API geändert.
+US-Hoster. DNS-Einträge werden über die DreamHost-API geändert.
 
 Website: <https://www.dreamhost.com>
 
@@ -20,12 +20,12 @@ Einordnung: DNS-Anbieter
 
 | Feld | Beschriftung | Typ | Nötig | Bedeutung |
 |---|---|---|---|---|
-| `key` | API-Key | Zugangsdaten | erforderlich | Nicht dein Panel-Passwort. Im DreamHost-Panel auf der API-Seite mit "Generate a new API Key" erzeugen. Der Key braucht die DNS-Funktionen dns-list_records, dns-add_record und dns-remove_record. |
+| `key` | API-Key | Zugangsdaten | erforderlich | Nicht dein Panel-Passwort. Im DreamHost-Panel auf der Seite „API Keys“ erzeugen und für „DNS“ die Stufe „Full Access“ wählen. Ältere Keys gelten nicht mehr: DreamHost hat die frühere Schnittstelle abgeschaltet. |
 
 ## Ratenbegrenzung
 
-DreamHost drosselt einzelne API-Befehle je Nutzer, nennt aber keine konkreten Zahlen.
+300 Änderungen je Stunde und Konto, Abfragen bis zu 500 je Minute.
 
 ---
 
-Stand: 16.09.2026.
+Stand: 24.12.2026.

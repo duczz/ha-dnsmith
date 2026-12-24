@@ -20,6 +20,9 @@ lookup:
 - url: https://api.vercel.com/v5/domains/{domain}/records
   params:
     teamId: '{team_id}'
+  paging:
+    param: until
+    next: pagination.next
   select:
     path: records
     where:
@@ -45,6 +48,8 @@ request:
     type: '{rrtype}'
     value: '{ip}'
     ttl: '{ttl}'
+  omit_if_empty:
+  - ttl
   success:
     status:
     - 200
@@ -56,6 +61,8 @@ create:
   params: *id003
   body_type: json
   body: *id004
+  omit_if_empty:
+  - ttl
   success:
     status:
     - 200

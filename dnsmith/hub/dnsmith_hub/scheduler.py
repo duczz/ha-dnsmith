@@ -3,6 +3,10 @@
 The interesting part of a DDNS client is not the HTTP call, it is knowing when
 NOT to make one.
 
+What was written is remembered per address family, because a dual-stack record
+is two entries at most providers: one can arrive while the other fails, and
+only the one that is missing may be sent again.
+
 Three rules do most of the work.
 
 An unchanged address is not sent again. Every provider rate-limits, several
@@ -39,7 +43,7 @@ from .adapters.base import AdapterError, PublicIP, RecordStatus, UpdateState
 from .adapters.native import NativeAdapter
 from .models import Record
 from .publicip import AddressSources
-from .registry import Registry
+from .registry import Provider, ProviderNotFound, Registry
 from .store import RecordNotFound
 
 logger = logging.getLogger("dnsmith.hub")
@@ -70,6 +74,20 @@ HARD_SLOW_START = 1800.0
 HARD_MAX = 7200.0
 # Failure counts stop growing here; 2 ** n never gets large enough to matter.
 MAX_FAILURES = 32
+
+# After one of these the second family of the same record is not tried: the
+# credentials, the account and the rate limit are the same for both, and the
+# answer would be too. Everything else can be about one family only — a host
+# of its own, a missing AAAA record, an address the provider does not take.
+STOP_CODES = frozenset({"banned", "auth", "account", "rate_limit"})
+
+FAMILY_LABELS = {"ipv4": "IPv4", "ipv6": "IPv6"}
+
+# Answers that say for certain that nothing was written. Anything else — a
+# timeout, a dropped connection, an answer nobody understood — may have come
+# after the provider had already applied the update.
+REFUSED_CODES = STOP_CODES | {
+    "allow_http", "config", "dns", "ip", "not_found", "not_implemented", "redirect_refused"}
 
 HARD_CODES = frozenset({"auth", "config", "account", "not_found", "redirect_refused"})
 
@@ -126,7 +144,22 @@ class Scheduler:
         # timing out and refusing (as one in an outage has) still climbs both
         # ladders instead of starting over at five minutes every time.
         self._backoff: dict[str, tuple[int, int]] = {}
+        # What the provider said last, while it has not been put right. An
+        # outage of the address source writes its own reason over the status;
+        # once it is over, this is the one that still holds.
+        self._provider_error: dict[str, dict[str, Any]] = {}
+        # Per record and family: the address the provider confirmed last. A
+        # family is dropped before each attempt, so one whose write failed —
+        # or may have gone through unnoticed, in a timeout — is sent again,
+        # and one that arrived is not. So is one the attempt may have cost
+        # its record, see _endangered().
+        self._written: dict[str, dict[str, str]] = {}
+        # Per record and family: how often its calls have failed in a row, or
+        # None once it was refused for good.
+        self._failing: dict[str, dict[str, int | None]] = {}
         self._last_write: dict[str, float] = {}
+        # When the provider was last asked, whatever came of it.
+        self._last_call: dict[str, float] = {}
         self._banned_until: dict[str, float] = {}
         # One lock per record, so the same record is never updated twice at
         # once. Three things can start an update — the timed pass, the button,
@@ -164,7 +197,11 @@ class Scheduler:
             self._statuses.pop(record_id, None)
             self._next_attempt.pop(record_id, None)
             self._backoff.pop(record_id, None)
+            self._provider_error.pop(record_id, None)
+            self._written.pop(record_id, None)
+            self._failing.pop(record_id, None)
             self._last_write.pop(record_id, None)
+            self._last_call.pop(record_id, None)
             self._banned_until.pop(record_id, None)
             self._record_locks.pop(record_id, None)
 
@@ -182,7 +219,40 @@ class Scheduler:
         with self._lock:
             self._next_attempt.pop(record_id, None)
             self._backoff.pop(record_id, None)
+            self._provider_error.pop(record_id, None)
             self._banned_until.pop(record_id, None)
+            self._written.pop(record_id, None)
+            self._failing.pop(record_id, None)
+
+    def reschedule(self) -> None:
+        """The settings changed; look at every record again soon.
+
+        The next look was planned with the old interval. Going from 24 hours
+        to five minutes used to take effect a day later, and so did a new
+        address source. Looking again costs nothing at the provider: an
+        unchanged address is not sent, and the cooldown is checked anew.
+
+        A ban stands, and so does a wait after a failure. That one is only
+        cut to what it would be under the new interval, counted from now.
+        """
+        interval = parse_duration(self.store.config.settings.poll_interval, 300.0)
+        with self._lock:
+            now = self._clock()
+            for record_id in list(self._next_attempt):
+                if self._banned_until.get(record_id, 0.0) > now:
+                    continue
+                counts = self._backoff.get(record_id)
+                if counts is None:
+                    del self._next_attempt[record_id]
+                    continue
+                transient, refused = counts
+                delay = max(
+                    interval,
+                    backoff_delay(False, transient) if transient else 0.0,
+                    backoff_delay(True, refused) if refused else 0.0,
+                )
+                self._next_attempt[record_id] = min(
+                    self._next_attempt[record_id], now + delay)
 
     # -- doing the work ----------------------------------------------------
 
@@ -191,7 +261,7 @@ class Scheduler:
         address = self._address()
         results = []
         for record in self.store.records():
-            if not self._due(record):
+            if not self._due(record, address):
                 continue
             status = self._guarded(record, address, recheck_due=True)
             if status is not None:
@@ -219,7 +289,7 @@ class Scheduler:
                 record = self.store.record(record.id)
             except RecordNotFound:
                 return None
-            if recheck_due and not self._due(record):
+            if recheck_due and not self._due(record, address):
                 return None
             return self._run_guarded(record, address, force=force)
 
@@ -277,11 +347,43 @@ class Scheduler:
 
     # -- the decision table -------------------------------------------------
 
-    def _due(self, record: Record) -> bool:
+    def _due(self, record: Record, address: PublicIP) -> bool:
         if not record.enabled:
             return False
         with self._lock:
-            return self._clock() >= self._next_attempt.get(record.id, 0.0)
+            if self._clock() >= self._next_attempt.get(record.id, 0.0):
+                return True
+        return self._moved_while_waiting(record, address)
+
+    def _moved_while_waiting(self, record: Record, address: PublicIP) -> bool:
+        """A family has something to send while the other one waits.
+
+        The wait after a failure is kept per record, and IPv6 being refused
+        for good used to hold back a new IPv4 address for up to two hours.
+        That wait is about the family that was refused, so it does not count
+        for the other one. What does count: a refusal that is about the
+        account, the interval that would have applied without the failure, the
+        cooldown, and the family's own failures.
+        """
+        with self._lock:
+            error = self._provider_error.get(record.id)
+            written = self._written.get(record.id, {})
+            failing = self._failing.get(record.id, {})
+            waits = [
+                backoff_delay(False, failures) if failures else 0.0
+                for family, new, failures in (
+                    ("ipv4", record.ip_version.wants_ipv4 and address.ipv4,
+                     failing.get("ipv4", 0)),
+                    ("ipv6", record.ip_version.wants_ipv6 and address.ipv6,
+                     failing.get("ipv6", 0)))
+                if new and written.get(family) != new and failures is not None]
+            since = self._clock() - self._last_call.get(record.id, 0.0)
+        if error is None or not waits or error.get("code") in STOP_CODES:
+            return False
+        settings = self.store.config.settings
+        return since >= max(min(waits),
+                            parse_duration(settings.poll_interval, 300.0),
+                            parse_duration(settings.update_cooldown, 0.0))
 
     def _address(self) -> PublicIP:
         try:
@@ -292,6 +394,8 @@ class Scheduler:
 
     def _run(self, record: Record, address: PublicIP, *, force: bool = False) -> RecordStatus:
         if not record.enabled:
+            with self._lock:
+                self._written.pop(record.id, None)
             return self._remember(RecordStatus(record_id=record.id, state=UpdateState.DISABLED))
 
         previous = self._statuses.get(record.id)
@@ -310,42 +414,33 @@ class Scheduler:
         if not ipv4 and not ipv6:
             return self._no_address(record, previous, address)
 
-        # A family this pass could not determine is not a family that went
-        # away. The record at the provider still carries the last value
-        # written, so that stays the record's current value, and only the
-        # families actually known now are compared. Before, a dual-stack
-        # record whose IPv6 lookup failed once was sent again with IPv4 only,
-        # logged its IPv6 as "previous", and was sent a third time when the
-        # lookup recovered — three writes for an address that never moved.
-        if previous is not None:
-            if ipv4 is None and record.ip_version.wants_ipv4:
-                known_ipv4 = previous.current_ipv4
-            else:
-                known_ipv4 = ipv4
-            if ipv6 is None and record.ip_version.wants_ipv6:
-                known_ipv6 = previous.current_ipv6
-            else:
-                known_ipv6 = ipv6
-        else:
-            known_ipv4, known_ipv6 = ipv4, ipv6
+        known = {family: address for family, address in
+                 (("ipv4", ipv4), ("ipv6", ipv6)) if address}
+        with self._lock:
+            written = dict(self._written.get(record.id, {}))
 
-        if not force and previous is not None and previous.healthy:
-            if previous.current_ipv4 == known_ipv4 and previous.current_ipv6 == known_ipv6:
-                # Nothing moved. This is the common case and the whole reason
-                # DNSmith is not rate-limited out of its providers.
+        # What the provider does not have yet. A family this pass could not
+        # determine is not in here: the record at the provider still carries
+        # the last value written, so that stays its current value. Nor does a
+        # pass without any address change what was written before it — an
+        # outage of the address source used to have every record sent again
+        # unchanged as soon as it was over.
+        pending = [family for family, address in known.items()
+                   if force or previous is None or written.get(family) != address]
+
+        if not pending:
+            # Nothing moved. This is the common case and the whole reason
+            # DNSmith is not rate-limited out of its providers.
+            if record.id in self._backoff:
+                # The family that failed last has no address right now. That
+                # is not a success, so its count of failures stands.
+                self._defer(record, parse_duration(
+                    self.store.config.settings.poll_interval, 300.0))
+            else:
                 self._schedule(record, ok=True)
-                return self._remember(
-                    RecordStatus(
-                        record_id=record.id,
-                        state=UpdateState.UP_TO_DATE,
-                        current_ipv4=known_ipv4,
-                        current_ipv6=known_ipv6,
-                        last_attempt=_stamp(),
-                        last_success=previous.last_success,
-                        ip_change_count=previous.ip_change_count,
-                        previous_ips=previous.previous_ips,
-                    )
-                )
+            return self._remember(replace(
+                self._reached(record, previous, written, wrote=False),
+                state=UpdateState.UP_TO_DATE))
 
         waited = self._cooldown_remaining(record)
         if waited and not force:
@@ -354,80 +449,174 @@ class Scheduler:
             # clients that write on every flap, and an address that moves
             # twice in a minute is a flap: waiting costs a minute of
             # staleness, writing costs the account.
-            return self._remember(
-                RecordStatus(
-                    record_id=record.id,
-                    state=previous.state if previous else UpdateState.UNSET,
-                    current_ipv4=previous.current_ipv4 if previous else None,
-                    current_ipv6=previous.current_ipv6 if previous else None,
-                    last_attempt=_stamp(),
-                    last_success=previous.last_success if previous else None,
-                    ip_change_count=previous.ip_change_count if previous else 0,
-                    previous_ips=previous.previous_ips if previous else [],
-                )
-            )
+            return self._remember(self._held_back(record, previous))
 
+        fresh: dict[str, str] = {}
+        failures: list[tuple[tuple[str, ...], str, dict[str, Any]]] = []
         started = self._clock()
+        with self._lock:
+            self._last_call[record.id] = started
+        for families in self._calls(record, tuple(known)):
+            with self._lock:
+                confirmed = self._written.setdefault(record.id, {})
+                # A family that is already there is left alone — unless the
+                # call before this one may have cost it its record. So the
+                # order of a full update, IPv4 first and IPv6 last, is kept.
+                if all(family in confirmed and family not in pending for family in families):
+                    continue
+                for family in families:
+                    confirmed.pop(family, None)
+                spared = {family: confirmed.pop(family)
+                          for family in self._endangered(record, families)
+                          if family in confirmed}
+                # Counted before the call, so that a crash counts as well.
+                failing = self._failing.setdefault(record.id, {})
+                for family in families:
+                    failing[family] = min((failing.get(family) or 0) + 1, MAX_FAILURES)
+
+            failure = self._attempt(
+                record, *(known.get(family) if family in families else None
+                          for family in ("ipv4", "ipv6")))
+            if failure is None:
+                with self._lock:
+                    for family in families:
+                        fresh[family] = known[family]
+                        failing.pop(family, None)
+                        self._written.setdefault(record.id, {})[family] = known[family]
+                continue
+
+            failures.append((families, *failure))
+            if failure[0] in HARD_CODES:
+                with self._lock:
+                    failing.update(dict.fromkeys(families))
+            if failure[0] in REFUSED_CODES:
+                with self._lock:
+                    self._written.setdefault(record.id, {}).update(spared)
+            if failure[0] in STOP_CODES:
+                break
+
+        with self._lock:
+            written = dict(self._written.get(record.id, {}))
+        reached = self._reached(record, previous, written, wrote=bool(fresh))
+        if failures:
+            code, error = _combined_failure(failures, len(known))
+            return self._failed(record, reached, code, error,
+                                took=self._clock() - started)
+
+        self._schedule(record, ok=True)
+        with self._lock:
+            # What the cooldown counts from. One clock for the whole record,
+            # and only once all of it arrived: a record with a family still
+            # missing is retried on the backoff schedule, not held back.
+            self._last_write[record.id] = self._clock()
+        return self._remember(replace(reached, state=UpdateState.SUCCESS))
+
+    def _endangered(self, record: Record, families: tuple[str, ...]) -> list[str]:
+        """Which other family a call may cost its record.
+
+        Some providers clear the family they are not told about. Whether this
+        one does is unknown, so the other family counts as unconfirmed from
+        the moment the call goes out, and is sent again as soon as it has an
+        address. That goes for IPv6 after any IPv4 call; for IPv4 only where
+        one call carries both, because otherwise IPv6 going last would never
+        have been safe either.
+        """
+        if families == ("ipv4",):
+            return ["ipv6"]
+        if families == ("ipv6",) and len(self._calls(record, ("ipv4", "ipv6"))) == 1:
+            return ["ipv4"]
+        return []
+
+    def _calls(self, record: Record, families: tuple[str, ...]) -> list[tuple[str, ...]]:
+        """Which families go out together, in order.
+
+        Some providers cannot be told about both families in one call: the
+        address goes in a single "myip", or the record type, or the host
+        name, depends on which family is meant. The manifest says so by using
+        a family-dependent value — {ip}, {rrtype}, {ipversion}, {v6prefix} —
+        and a dual-stack record then simply calls twice. A module always gets
+        one family per call: its context carries one record type, not two.
+        """
+        if len(families) < 2:
+            return [families]
+        try:
+            provider = self.registry.get(record.provider_id)
+        except ProviderNotFound:
+            # _perform reports it.
+            return [families]
+        if provider.adapter != "python":
+            resolved = provider.resolve(
+                {**record.fields, **self.secrets.for_record(record.id)})
+            if resolved.request is None or not _one_address_at_a_time({
+                "request": resolved.request, "lookup": resolved.lookup,
+                "create": resolved.create,
+            }):
+                return [families]
+        return [(family,) for family in families]
+
+    def _attempt(self, record: Record, ipv4: str | None,
+                 ipv6: str | None) -> tuple[str, dict[str, Any]] | None:
+        """One call to the provider. None when it went through, or what went wrong."""
         try:
             outcome = self._perform(record, ipv4, ipv6)
         except AdapterError as error:
-            return self._failed(record, previous, error.code, error.as_dict(),
-                                took=self._clock() - started)
+            return error.code, error.as_dict()
         except ssrf.URLRejected as rejected:
             # The guard said no — an address inside the home network, a name
             # that does not resolve. That is a finding about the record's
             # settings or the network, with a message written for the user,
             # not the "unexpected error" with a traceback it used to become.
             code = "dns" if rejected.code == "host_unresolvable" else "config"
-            return self._failed(record, previous, code,
-                                {"code": code, "summary": rejected.message},
-                                took=self._clock() - started)
+            return code, {"code": code, "summary": rejected.message}
 
-        if not outcome.ok:
-            return self._failed(
-                record, previous, outcome.code,
-                {"code": outcome.code, "summary": outcome.message, "detail": outcome.raw or None},
-                took=self._clock() - started,
-            )
+        if outcome.ok:
+            return None
+        return outcome.code, {
+            "code": outcome.code, "summary": outcome.message, "detail": outcome.raw or None}
 
-        self._schedule(record, ok=True)
+    @staticmethod
+    def _reached(record: Record, previous: RecordStatus | None,
+                 written: dict[str, str], *, wrote: bool) -> RecordStatus:
+        """The record's status, brought up to what the provider confirmed.
+
+        Only a family that had another address before counts as a change and
+        enters the history. The first successful write is not one: nothing
+        was known before it.
+        """
+        status = previous or RecordStatus(record_id=record.id)
+        gone = [old for old, new in ((status.current_ipv4, written.get("ipv4")),
+                                     (status.current_ipv6, written.get("ipv6")))
+                if old and new and old != new]
+        return replace(
+            status,
+            current_ipv4=written.get("ipv4", status.current_ipv4),
+            current_ipv6=written.get("ipv6", status.current_ipv6),
+            last_attempt=_stamp(),
+            last_success=_stamp() if wrote else status.last_success,
+            banned_until=None,
+            ip_change_count=status.ip_change_count + (1 if gone else 0),
+            previous_ips=[*status.previous_ips, *gone][-10:],
+            error=None,
+        )
+
+    def _held_back(self, record: Record, previous: RecordStatus | None) -> RecordStatus:
+        """The status of a record that waits out its cooldown.
+
+        A failure at the provider stays visible, with its reason: "failed"
+        and no word why is the one thing a status must not say. Without one
+        the record is waiting: there is something the provider does not have
+        yet, so it is not up to date either.
+        """
+        status = previous or RecordStatus(record_id=record.id)
         with self._lock:
-            # What the cooldown counts from. Without this line _last_write
-            # stayed empty, _cooldown_remaining always returned 0, and the
-            # whole update_cooldown setting did nothing at all.
-            self._last_write[record.id] = self._clock()
-        # Der erste erfolgreiche Lauf ist kein Wechsel: davor war nichts
-        # bekannt. "ip_change_count" soll zaehlen, wie oft sich die Adresse
-        # geaendert hat, nicht wie oft DNSmith hingeschaut hat.
-        changed = previous is not None and (previous.current_ipv4, previous.current_ipv6) != (
-            known_ipv4,
-            known_ipv6,
-        )
-        history = list(previous.previous_ips) if previous else []
-        if previous is not None:
-            # Only the family that actually changed goes into the history —
-            # the other one is still current, not "previous".
-            for old, new in ((previous.current_ipv4, known_ipv4),
-                             (previous.current_ipv6, known_ipv6)):
-                if old and old != new:
-                    history.append(old)
-
-        return self._remember(
-            RecordStatus(
-                record_id=record.id,
-                state=UpdateState.SUCCESS,
-                current_ipv4=known_ipv4,
-                current_ipv6=known_ipv6,
-                last_attempt=_stamp(),
-                last_success=_stamp(),
-                ip_change_count=(previous.ip_change_count if previous else 0) + (1 if changed else 0),
-                previous_ips=history[-10:],
-            )
-        )
+            reason = self._provider_error.get(record.id)
+        return replace(
+            status, state=UpdateState.WAITING if reason is None else UpdateState.FAIL,
+            last_attempt=_stamp(), banned_until=None, error=reason)
 
     def _perform(self, record: Record, ipv4: str | None, ipv6: str | None):
         """Hand the record to whatever can update it."""
-        provider = self.registry.get(record.provider_id)
+        provider = self._provider(record)
 
         if not provider.ported:
             raise AdapterError(
@@ -440,14 +629,8 @@ class Scheduler:
         values: dict[str, Any] = {**record.fields, **self.secrets.for_record(record.id)}
 
         if provider.adapter == "python":
-            # Ein Modul bekommt genau eine Adressfamilie je Aufruf: sein
-            # Kontext traegt einen Recordtyp, nicht zwei. Module kennen keine
-            # Modi (manifest_merge.py verlangt adapter: native dafuer).
-            if ipv4 and ipv6:
-                first = self._perform_module(provider, record, values, ipv4, None)
-                if not first.ok:
-                    return first
-                return self._perform_module(provider, record, values, None, ipv6)
+            # Module kennen keine Modi (manifest_merge.py verlangt
+            # adapter: native dafuer).
             return self._perform_module(provider, record, values, ipv4, ipv6)
 
         # resolve() is what a record's own mode value turns into: the
@@ -475,36 +658,41 @@ class Scheduler:
                 **{key: value for key, value in values.items() if key != "hostname"},
             )
 
-        request = resolved.request or {}
+        return self.native.update_declarative(
+            resolved.request or {},
+            values,
+            lookup=resolved.lookup,
+            create=resolved.create,
+            bindings=resolved.bindings,
+            ipv4=ipv4,
+            ipv6=ipv6,
+            hostname=record.fqdn,
+            domain=record.domain,
+            owner=record.owner,
+        )
 
-        def send(one_v4: str | None, one_v6: str | None):
-            return self.native.update_declarative(
-                request,
-                values,
-                lookup=resolved.lookup,
-                create=resolved.create,
-                bindings=resolved.bindings,
-                ipv4=one_v4,
-                ipv6=one_v6,
-                hostname=record.fqdn,
-                domain=record.domain,
-                owner=record.owner,
+    def _provider(self, record: Record) -> Provider:
+        """The record's provider, or the reason nothing can be sent."""
+        if self.secrets.load_error:
+            # Without the stored credentials every request would go out
+            # unauthenticated, and a provider counts those as failed logins.
+            raise AdapterError(
+                "config", self.secrets.load_error,
+                headline="Die gespeicherten Zugangsdaten konnten nicht gelesen werden.",
+                checks=["Die Datei reparieren oder aus einer Sicherung zurückholen, "
+                        "dann die App neu starten."],
             )
-
-        # Some providers cannot be told about both families in one call: the
-        # address goes in a single "myip", or the record type, or the host
-        # name, depends on which family is meant. The manifest says so by
-        # using a family-dependent value — {ip}, {rrtype}, {ipversion},
-        # {v6prefix} — and a dual-stack record then simply calls twice.
-        if ipv4 and ipv6 and _one_address_at_a_time(
-            {"request": request, "lookup": resolved.lookup, "create": resolved.create}
-        ):
-            first = send(ipv4, None)
-            if not first.ok:
-                return first
-            return send(None, ipv6)
-
-        return send(ipv4, ipv6)
+        try:
+            return self.registry.get(record.provider_id)
+        except ProviderNotFound as error:
+            raise AdapterError(
+                "config",
+                f"Kein Anbieter mit der Kennung „{record.provider_id}“ im Katalog.",
+                headline="Diese DNSmith-Version kennt den Anbieter des Eintrags nicht.",
+                checks=["Stammt die Konfiguration aus einer neueren DNSmith-Version? "
+                        "Dann DNSmith aktualisieren.",
+                        "Sonst den Eintrag löschen und mit einem anderen Anbieter neu anlegen."],
+            ) from error
 
     def _perform_module(self, provider, record: Record, values: dict[str, Any],
                         ipv4: str | None, ipv6: str | None):
@@ -600,6 +788,8 @@ class Scheduler:
 
     def _failed(self, record, previous, code, error, took: float | None = None) -> RecordStatus:
         banned_until = None
+        with self._lock:
+            self._provider_error[record.id] = error
         if code == "banned":
             # A ban is not a retry problem. Sit out an hour rather than
             # confirming the provider's opinion of this client.
@@ -664,6 +854,7 @@ class Scheduler:
         with self._lock:
             if ok:
                 self._backoff.pop(record.id, None)
+                self._provider_error.pop(record.id, None)
                 delay = interval
             else:
                 hard = code in HARD_CODES
@@ -695,6 +886,27 @@ class Scheduler:
         with self._lock:
             self._statuses[status.record_id] = status
         return status
+
+
+def _combined_failure(
+    failures: list[tuple[tuple[str, ...], str, dict[str, Any]]], families: int
+) -> tuple[str, dict[str, Any]]:
+    """One failure out of what each family's call ended with.
+
+    A ban outranks the rest, because it is the one that has to stop the
+    record. Otherwise the first one stands for both, and the text says which
+    family it is about when it is not about all of them.
+    """
+    chosen = next((item for item in failures if item[1] == "banned"), failures[0])
+    affected, code, error = chosen
+    if len(affected) == families or code in STOP_CODES:
+        return code, error
+
+    summaries = [(FAMILY_LABELS[part[0]], str(item.get("summary") or ""))
+                 for part, _, item in failures]
+    if len(summaries) == families and len({text for _, text in summaries}) == 1:
+        return code, error
+    return code, {**error, "summary": " ".join(f"{name}: {text}" for name, text in summaries)}
 
 
 def _one_address_at_a_time(request: dict[str, Any]) -> bool:

@@ -20,7 +20,7 @@ Einordnung: DynDNS2, generisch
 
 | Feld | Beschriftung | Typ | Nötig | Bedeutung |
 |---|---|---|---|---|
-| `server` | Update-URL | URL | erforderlich | Die vollständige Update-Adresse des Anbieters, zum Beispiel https://dyndns.example.com/nic/update. Steht in dessen DynDNS-Dokumentation. Beispiel: `https://dyndns.example.com/nic/update`. |
+| `server` | Update-URL | URL | erforderlich | Die vollständige Update-Adresse des Anbieters, zum Beispiel https://dyndns.example.com/nic/update. Steht in dessen DynDNS-Dokumentation. Enthält die Adresse einen Schlüssel (?key=…), wird er im Export ohne Zugangsdaten geschwärzt. In der gespeicherten Konfiguration steht er im Klartext. Beispiel: `https://dyndns.example.com/nic/update`. |
 | `username` | Benutzername | Text | erforderlich | — |
 | `password` | Passwort oder Update-Token | Zugangsdaten | erforderlich | Was dein Anbieter für den DynDNS2-Aufruf verlangt. Sehr oft ist das nicht das Konto-Passwort, sondern ein eigenes Update-Passwort oder ein Token — steht in der DynDNS-Anleitung des Anbieters. |
 | `ipv4_parameter` | Parametername für IPv4 | Text | optional | Fast alle Anbieter verwenden "myip". Nur ändern, wenn die Dokumentation es verlangt. Vorgabe: `myip`. |
@@ -33,4 +33,4 @@ Einordnung: DynDNS2, generisch
 
 ---
 
-Stand: 16.09.2026.
+Stand: 23.12.2026.

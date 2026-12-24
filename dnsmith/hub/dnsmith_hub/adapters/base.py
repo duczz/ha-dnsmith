@@ -27,6 +27,8 @@ class UpdateState(str, enum.Enum):
     UPDATING = "updating"
     SUCCESS = "success"
     UP_TO_DATE = "up_to_date"
+    # Something is to be written, and the cooldown has not run out yet.
+    WAITING = "waiting"
     FAIL = "fail"
     DISABLED = "disabled"
 

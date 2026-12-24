@@ -144,6 +144,13 @@ def build_routes(service) -> list[Route]:
             )
         except RecordNotFound:
             return error_response("record_not_found", "Diesen Eintrag gibt es nicht.", 404)
+        except ProviderNotFound:
+            return error_response(
+                "provider_not_found",
+                "Diese DNSmith-Version kennt den Anbieter des Eintrags nicht. "
+                "Seine Felder lassen sich deshalb nicht ändern.",
+                409,
+            )
         except ValidationProblem as problem:
             return error_response(
                 "validation_failed",
@@ -194,6 +201,8 @@ def build_routes(service) -> list[Route]:
                 422,
                 fields=problem.problems,
             )
+        except KeyError as missing:
+            return error_response("field_missing", f"Es fehlt die Angabe {missing}.", 400)
         except AdapterError as error:
             return json_response(
                 {"error": explain(error.as_dict(), redactor=service.redactor)}, 502
@@ -254,8 +263,7 @@ def build_routes(service) -> list[Route]:
     async def put_settings(request: Request) -> Response:
         payload = await read_json(request)
         try:
-            service.store.update_settings(payload)
-            service.apply()
+            service.update_settings(payload)
         except ValueError as error:
             return error_response("validation_failed", str(error), 422)
         except AdapterError as error:

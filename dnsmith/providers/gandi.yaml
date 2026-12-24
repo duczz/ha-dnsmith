@@ -45,8 +45,8 @@ request:
   - mode: bearer
     format: '{personal_access_token}'
   - mode: header
-    header: X-Api-Key
-    format: '{key}'
+    header: Authorization
+    format: Apikey {key}
   headers:
     Content-Type: application/json
     Accept: application/json
@@ -55,6 +55,8 @@ request:
     rrset_values:
     - '{ip}'
     rrset_ttl: '{ttl}'
+  omit_if_empty:
+  - rrset_ttl
   success:
     status:
     - 200
@@ -73,5 +75,5 @@ fields:
 example:
   ttl: '3600'
 generated:
-  generated_at: '2026-10-03T10:55:41Z'
+  generated_at: '2026-12-24T12:05:06Z'
   source: src

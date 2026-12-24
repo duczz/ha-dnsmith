@@ -18,6 +18,9 @@ capabilities:
   proxy: false
 lookup:
 - url: https://api.name.com/v4/domains/{domain}/records
+  paging:
+    param: page
+    next: nextPage
   select:
     path: records
     where:
@@ -42,7 +45,9 @@ request:
     type: '{rrtype}'
     answer: '{ip}'
     ttl: '{ttl}'
-  success: &id004
+  omit_if_empty: &id004
+  - ttl
+  success: &id005
     status:
     - 200
 create:
@@ -52,7 +57,8 @@ create:
   headers: *id002
   body_type: json
   body: *id003
-  success: *id004
+  omit_if_empty: *id004
+  success: *id005
 fields:
 - id: username
   type: text
@@ -76,5 +82,5 @@ fields:
 example:
   ttl: '300'
 generated:
-  generated_at: '2026-10-03T10:45:47Z'
+  generated_at: '2026-12-23T17:34:01Z'
   source: src

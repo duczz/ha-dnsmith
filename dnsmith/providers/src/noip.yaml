@@ -37,9 +37,9 @@ fields:
   type: text
   label: DDNS-Key-Benutzername
   required: true
-  help: 'Besser nicht dein No-IP-Login: unter DNS Records → Hostname bearbeiten → "Enable Dynamic DNS"
-    einen DDNS Key erzeugen. No-IP legt dabei einen eigenen Benutzernamen an. Der Kontoname funktioniert
-    auch, ist aber unsicherer.
+  help: 'Nicht dein No-IP-Login: unter DNS Records → Hostname bearbeiten → "Enable Dynamic DNS" einen
+    DDNS Key erzeugen. No-IP legt dabei einen eigenen Benutzernamen an. Der Kontoname geht nur noch
+    vorläufig, No-IP lässt diesen Weg auslaufen.
 
     '
 - id: password
@@ -47,6 +47,6 @@ fields:
   label: DDNS-Key-Passwort
   required: true
   help: 'Wird beim Erzeugen des Keys nur ein einziges Mal angezeigt — sofort kopieren, sonst brauchst
-    du einen neuen Key. Das Kontopasswort geht ebenfalls, macht bei Sonderzeichen aber oft Ärger.
+    du einen neuen Key.
 
     '

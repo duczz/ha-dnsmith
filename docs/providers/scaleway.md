@@ -21,8 +21,8 @@ Einordnung: Cloud-DNS
 | Feld | Beschriftung | Typ | Nötig | Bedeutung |
 |---|---|---|---|---|
 | `secret_key` | Secret Key | Zugangsdaten | erforderlich | Der geheime Teil eines Scaleway-API-Keys, nicht dein Konto-Passwort. In der Console unter IAM → API keys erzeugen und sofort notieren. |
-| `ttl` | TTL | Zahl | optional | Sekunden. Leer lassen überlässt Scaleway den Standard. Beispiel: `300`. |
+| `ttl` | TTL | Zahl | optional | Sekunden. Leer gelassen gilt 3600. Vorgabe: `3600`. |
 
 ---
 
-Stand: 16.09.2026.
+Stand: 24.12.2026.

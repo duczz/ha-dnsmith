@@ -32,6 +32,8 @@ request:
     name: '{subdomain}'
     content: '{ip}'
     ttl: '{ttl}'
+  omit_if_empty:
+  - ttl
   success:
     status:
     - 200

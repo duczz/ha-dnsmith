@@ -224,7 +224,10 @@ export function buildForm(form, { existing = null, problems = {} } = {}) {
         if (!field.secret && current !== undefined && current !== null) {
           input.value = String(current);
         } else if (!field.secret && field.default !== undefined && field.default !== null
-                   && existing === null) {
+                   && (existing === null || field.allow_empty)) {
+          // On an edit too where "empty" is an answer of its own: a record
+          // that never stored the field is running on the default, and a
+          // blank input would switch it off with the next save.
           input.value = String(field.default);
         }
       }

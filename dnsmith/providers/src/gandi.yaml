@@ -44,8 +44,8 @@ request:
   - mode: bearer
     format: '{personal_access_token}'
   - mode: header
-    header: X-Api-Key
-    format: '{key}'
+    header: Authorization
+    format: Apikey {key}
   headers:
     Content-Type: application/json
     Accept: application/json
@@ -54,6 +54,8 @@ request:
     rrset_values:
     - '{ip}'
     rrset_ttl: '{ttl}'
+  omit_if_empty:
+  - rrset_ttl
   success:
     status:
     - 200

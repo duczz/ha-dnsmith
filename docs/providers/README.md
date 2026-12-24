@@ -2,7 +2,7 @@
 
 # Anbieter
 
-DNSmith kennt 65 Anbieter: 62 anbieterspezifische und 3 generische Einträge, die alles abdecken, was hier nicht eigens aufgeführt ist.
+DNSmith kennt 64 Anbieter: 61 anbieterspezifische und 3 generische Einträge, die alles abdecken, was hier nicht eigens aufgeführt ist.
 
 Diese Seiten werden aus `dnsmith/providers/*.yaml` erzeugt — derselben Quelle, aus der die Oberfläche ihre Formulare baut. Sie können deshalb nicht auseinanderlaufen.
 
@@ -15,10 +15,9 @@ Diese Seiten werden aus `dnsmith/providers/*.yaml` erzeugt — derselben Quelle,
 | [ChangeIP](changeip.md) | kostenlos, kommerziell, DynDNS2 | ja | Konto-Passwort |
 | [Cloudflare](cloudflare.md) | Cloud-DNS, DNS-Anbieter | ja | API-Token, Global API Key |
 | [ClouDNS](cloudns.md) | DNS-Anbieter, kostenlos | ja | Schlüssel der Update-Adresse |
-| [DDNSS.de](ddnss.md) | deutschsprachig, kostenlos, DynDNS2 | ja | Passwort |
+| [DDNSS.de](ddnss.md) | deutschsprachig, kostenlos, DynDNS2 | ja | Update-Passwort |
 | [deSEC](desec.md) | kostenlos, DNS-Anbieter, IPv6-orientiert | ja | API-Token |
 | [DigitalOcean](digitalocean.md) | Cloud-DNS | ja | API-Token |
-| [DNS-O-Matic](dnsomatic.md) | kostenlos, DynDNS2 | ja | Konto-Passwort |
 | [dnsHome.de](dnshome.md) | deutschsprachig, kostenlos, DynDNS2 | ja | Passwort der Subdomain |
 | [DNSPod](dnspod.md) | DNS-Anbieter | ja | API-Token |
 | [domaindiscount24](dd24.md) | deutschsprachig, Registrar | ja | Dynamic-DNS-Passwort |
@@ -37,7 +36,7 @@ Diese Seiten werden aus `dnsmith/providers/*.yaml` erzeugt — derselben Quelle,
 | [Gandi](gandi.md) | Registrar, DNS-Anbieter | ja | Personal Access Token, API-Key (veraltet) |
 | [Generisches DynDNS2](dyndns2.md) | DynDNS2, generisch | ja | Passwort oder Update-Token |
 | [Gigahost](gigahostno.md) | DNS-Anbieter | ja | API-Schlüssel, Konto-Passwort |
-| [GoDaddy](godaddy.md) | Registrar | ja | API-Key, API-Secret |
+| [GoDaddy](godaddy.md) | Registrar | ja | Personal Access Token, API-Key (veraltet), API-Secret (veraltet) |
 | [GoIP.de](goip.md) | deutschsprachig, kostenlos, DynDNS2 | ja | Router-Passwort |
 | [Google Cloud DNS](gcp.md) | Cloud-DNS | ja | Dienstkonto-JSON |
 | [Hetzner](hetzner.md) | deutschsprachig, DNS-Anbieter | ja | API-Token |

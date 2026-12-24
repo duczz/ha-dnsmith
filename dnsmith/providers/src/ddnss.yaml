@@ -17,7 +17,8 @@ capabilities:
   ttl: false
   proxy: false
 rate_limit:
-  note: DDNSS verlangt in seinen Regeln mindestens fünf Minuten Abstand zwischen zwei Updates.
+  note: DDNSS verlangt mindestens fünf Minuten Abstand zwischen zwei Updates und erlaubt je Host 60
+    Änderungen in 24 Stunden.
   min_interval: 5m
 request:
   url: https://www.ddnss.de/upd.php
@@ -34,18 +35,25 @@ request:
     badysys: config
     badauth: auth
     notfqdn: not_found
+    nohost: not_found
+    ucount: rate_limit
+    flooding: rate_limit
+    Benutzer Account gesperrt: account
 fields:
 - id: username
   type: text
-  label: Benutzername
+  label: Update-Benutzername
   required: true
-  help: Der Benutzername deines ddnss.de-Kontos.
+  help: 'Nicht die Anmeldung der Website: Im Control Center auf der Seite „Update-Zugangsdaten“ anlegen.
+    Zugangsdaten aus der Zeit vor dem Umbau von ddnss.de gelten weiter.
+
+    '
 - id: password
   type: secret
-  label: Passwort
+  label: Update-Passwort
   required: true
-  help: 'Das Passwort deines ddnss.de-Kontos. ddnss bietet je Host zwar auch einen Update-Key an, DNSmith
-    nutzt hier aber die Kontodaten.
+  help: 'Steht auf derselben Seite. ddnss.de bietet dort auch einen Update-Key an, DNSmith braucht aber
+    Benutzername und Passwort.
 
     '
 - id: dual_stack

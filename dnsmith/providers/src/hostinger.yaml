@@ -32,6 +32,8 @@ request:
       ttl: '{ttl}'
       records:
       - content: '{ip}'
+  omit_if_empty:
+  - ttl
   success:
     status:
     - 200

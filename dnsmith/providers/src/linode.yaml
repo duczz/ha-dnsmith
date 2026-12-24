@@ -25,6 +25,11 @@ lookup:
     take: id
   into: domain_id
 - url: https://api.linode.com/v4/domains/{domain_id}/records
+  params:
+    page_size: '500'
+  paging:
+    param: page
+    pages: pages
   select:
     path: data
     where:

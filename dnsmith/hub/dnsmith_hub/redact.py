@@ -9,6 +9,7 @@ hub has never stored is not masked.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
 import urllib.parse
@@ -18,6 +19,109 @@ MASK = "<redacted>"
 # Below this length a "secret" is too likely to occur as ordinary text — a
 # one-character password would otherwise blank out every letter in the log.
 MIN_REDACTABLE_LENGTH = 6
+
+
+# Names that say outright what their value is: "token", "apiKey", "user_pass".
+# Only at the end of the name, or "authtype" and "design" would be one too.
+_CREDENTIAL_NAME = re.compile(
+    r"(key|token|(?<!by)pass|password|passwd|passphrase|pwd|pw|secret|auth|sig|signature)\d*$",
+    re.IGNORECASE)
+_HOST_NAME = re.compile(r"([a-z0-9_-]{1,63}\.)+[a-z]{2,24}\.?", re.IGNORECASE)
+# Where a random string changes between lower case, upper case and digits. A
+# capital followed by a small letter is not one: that is how a word starts.
+_CHANGE = re.compile(r"(?<=[a-z])[A-Z0-9]|(?<=[A-Z])[0-9]|(?<=[0-9])[A-Za-z]")
+
+
+def _is_url(text: str) -> bool:
+    return text.lstrip().lower().startswith(("http://", "https://"))
+
+
+def _is_generated(value: str) -> bool:
+    """Whether a value is a random key rather than a word, a name or an address.
+
+    A word with a number at the end changes its kind of character once, a
+    generated key all the time.
+    """
+    if len(value) < 12 or "{" in value or _HOST_NAME.fullmatch(value):
+        return False
+    try:
+        ipaddress.ip_interface(value.strip("[]"))
+        return False
+    except ValueError:
+        return len(_CHANGE.findall(value)) >= 4
+
+
+def _path_segments(address: str) -> list[tuple[str, str, str]]:
+    """(segment before, segment as written, segment decoded) of a URL's path."""
+    segments = address.partition("://")[2].split("/")[1:]
+    return [(before, segment, urllib.parse.unquote(segment))
+            for before, segment in zip(["", *segments], segments)]
+
+
+def _masked_segment(before: str, segment: str, plain: str) -> str:
+    """A path segment for the export: masked when in doubt.
+
+    A segment has no name, so what gives it away is the one before it
+    (/token/...), its length together with a digit, or how it is mixed.
+    """
+    if not plain or "{" in plain:
+        return segment
+    long = (len(plain) >= 16 and any(c.isdigit() for c in plain)
+            and any(c.isalpha() for c in plain) and not _HOST_NAME.fullmatch(plain))
+    if long or _is_generated(plain) or _CREDENTIAL_NAME.search(before):
+        return MASK
+    return segment
+
+
+def mask_url(text: str) -> str:
+    """A URL without the credentials in it; any other text unchanged.
+
+    After the "?" every value is masked, not only the ones that look like a
+    credential: which of them is one, only the provider knows. The names
+    stay, so it is still visible how the URL was built. In the path only what
+    may be a key goes, because the rest is the address itself.
+    """
+    if not _is_url(text):
+        return text
+    # A "#" is no part of what is sent, but it may be part of a key that was
+    # pasted in unencoded.
+    base, hash_mark, fragment = text.partition("#")
+    address, question_mark, query = base.partition("?")
+    scheme, separator, rest = address.partition("://")
+    address = scheme + separator + "/".join(
+        [rest.split("/")[0], *(_masked_segment(*parts) for parts in _path_segments(address))])
+    masked = "&".join(
+        f"{name}={MASK}" if equals else (MASK if name else "")
+        for name, equals, _ in (part.partition("=") for part in query.split("&"))
+    )
+    return f"{address}{question_mark}{masked}{hash_mark}{MASK if fragment else ''}"
+
+
+def url_secrets(text: str) -> set[str]:
+    """The parts of a URL that are credentials, for the log filter.
+
+    Narrower than mask_url, because a value named here is blacked out in
+    every log line: "action=update" would take the word "update" with it, and
+    a record's own name would make the line useless. So: the name says it is
+    one, or the value is recognisably generated. A segment of the path has no
+    name, and the one before it proves too little: /auth/dyndns2/ is a word.
+    """
+    if not _is_url(text):
+        return set()
+    address, _, query = text.partition("?")
+    found: set[str] = set()
+    for _, segment, plain in _path_segments(address):
+        if _is_generated(plain):
+            found.update({segment, plain})
+    for part in query.split("&"):
+        name, equals, value = part.partition("=")
+        if not equals:
+            name, value = "", name
+        for written in {value, value.partition("#")[0]}:
+            plain = urllib.parse.unquote_plus(written)
+            if "{" not in plain and (_CREDENTIAL_NAME.search(name) or _is_generated(plain)):
+                found.update({written, plain})
+    return found
 
 
 class ValueRedactor:

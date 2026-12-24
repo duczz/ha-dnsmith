@@ -46,4 +46,4 @@ Bis zu 1000 Anfragen je Minute von derselben IP-Adresse.
 
 ---
 
-Stand: 03.10.2026.
+Stand: 24.12.2026.

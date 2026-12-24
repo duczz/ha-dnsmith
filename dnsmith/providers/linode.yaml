@@ -27,6 +27,11 @@ lookup:
     take: id
   into: domain_id
 - url: https://api.linode.com/v4/domains/{domain_id}/records
+  params:
+    page_size: '500'
+  paging:
+    param: page
+    pages: pages
   select:
     path: data
     where:
@@ -70,5 +75,5 @@ fields:
 
     '
 generated:
-  generated_at: '2026-09-16T11:53:31Z'
+  generated_at: '2026-12-23T17:34:01Z'
   source: src

@@ -20,16 +20,16 @@ Einordnung: deutschsprachig, kostenlos, DynDNS2
 
 | Feld | Beschriftung | Typ | Nötig | Bedeutung |
 |---|---|---|---|---|
-| `username` | Benutzername | Text | erforderlich | Der Benutzername deines ddnss.de-Kontos. |
-| `password` | Passwort | Zugangsdaten | erforderlich | Das Passwort deines ddnss.de-Kontos. ddnss bietet je Host zwar auch einen Update-Key an, DNSmith nutzt hier aber die Kontodaten. |
+| `username` | Update-Benutzername | Text | erforderlich | Nicht die Anmeldung der Website: Im Control Center auf der Seite „Update-Zugangsdaten“ anlegen. Zugangsdaten aus der Zeit vor dem Umbau von ddnss.de gelten weiter. |
+| `password` | Update-Passwort | Zugangsdaten | erforderlich | Steht auf derselben Seite. ddnss.de bietet dort auch einen Update-Key an, DNSmith braucht aber Benutzername und Passwort. |
 | `dual_stack` | Dual Stack | Ja/Nein | optional | Beispiel: `false`. |
 
 ## Ratenbegrenzung
 
-DDNSS verlangt in seinen Regeln mindestens fünf Minuten Abstand zwischen zwei Updates.
+DDNSS verlangt mindestens fünf Minuten Abstand zwischen zwei Updates und erlaubt je Host 60 Änderungen in 24 Stunden.
 
 Kürzestes sinnvolles Intervall: 5m.
 
 ---
 
-Stand: 03.10.2026.
+Stand: 24.12.2026.

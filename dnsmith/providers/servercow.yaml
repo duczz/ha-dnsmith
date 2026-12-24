@@ -34,6 +34,8 @@ request:
     name: '{subdomain}'
     content: '{ip}'
     ttl: '{ttl}'
+  omit_if_empty:
+  - ttl
   success:
     status:
     - 200
@@ -61,5 +63,5 @@ example:
   ttl: '600'
   username: servercow_username
 generated:
-  generated_at: '2026-09-16T11:53:31Z'
+  generated_at: '2026-12-23T17:34:01Z'
   source: src

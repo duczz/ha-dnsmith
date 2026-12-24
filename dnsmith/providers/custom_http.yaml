@@ -26,7 +26,9 @@ fields:
   label: Update-URL
   required: true
   help: 'Muss HTTPS sein. Interne und private Adressen werden abgelehnt — DNSmith ruft diese URL selbst
-    auf und darf dabei nicht als Sprungbrett ins Heimnetz dienen.
+    auf und darf dabei nicht als Sprungbrett ins Heimnetz dienen. Enthält die Adresse einen Schlüssel
+    (?key=…), wird er im Export ohne Zugangsdaten geschwärzt. In der gespeicherten Konfiguration steht
+    er im Klartext.
 
     '
   placeholder: https://example.com/update
@@ -102,15 +104,20 @@ fields:
   type: text
   label: Parametername für IPv4
   default: myip
+  allow_empty: true
   help: Leer lassen, wenn der Anbieter die IP aus der Verbindung selbst ermittelt.
 - id: ipv6_parameter
   type: text
   label: Parametername für IPv6
   default: myipv6
+  allow_empty: true
+  help: Leer lassen, um keine IPv6-Adresse mitzuschicken.
 - id: hostname_parameter
   type: text
   label: Parametername für den Hostnamen
   default: hostname
+  allow_empty: true
+  help: Leer lassen, wenn der Hostname schon in der Update-URL steht oder nicht gebraucht wird.
 - id: success_mode
   type: select
   label: Erfolg erkennen an
@@ -136,5 +143,5 @@ notes:
 
   '
 generated:
-  generated_at: '2026-09-16T11:53:31Z'
+  generated_at: '2026-12-23T17:39:19Z'
   source: src

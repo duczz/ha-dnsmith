@@ -29,4 +29,4 @@ Ab etwa 30 Anfragen je Sekunde antwortet Vultr mit HTTP 429.
 
 ---
 
-Stand: 16.09.2026.
+Stand: 23.12.2026.

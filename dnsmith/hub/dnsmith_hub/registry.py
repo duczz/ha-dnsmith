@@ -381,6 +381,7 @@ def build_form(provider: Provider) -> dict[str, Any]:
             "help": field.get("help"),
             "placeholder": field.get("placeholder") or _placeholder(manifest, field),
             "default": field.get("default"),
+            "allow_empty": bool(field.get("allow_empty", False)),
             "options": field.get("options"),
             "when": field.get("when"),
             "validate": field.get("validate"),
@@ -477,12 +478,19 @@ def apply_defaults(provider: Provider, values: dict[str, Any]) -> dict[str, Any]
     Only fields that are actually visible get a default. A field hidden behind
     an unmet `when` condition must stay absent, or the request is built from
     settings for a mode the user did not choose.
+
+    A field marked `allow_empty` keeps the "" the user left in it: for the
+    parameter names of the custom HTTP provider, empty means "do not send
+    this", and the form says so.
     """
     filled = dict(values)
     for field in provider.fields:
         if "default" not in field:
             continue
-        if filled.get(field["id"]) not in (None, ""):
+        value = filled.get(field["id"])
+        if value not in (None, ""):
+            continue
+        if value == "" and field.get("allow_empty"):
             continue
         if not _is_visible(provider, field, filled):
             continue
@@ -641,6 +649,9 @@ def _is_visible(provider: Provider, field: dict[str, Any], values: dict[str, Any
 def _check_value(field: dict[str, Any], raw: Any) -> str | None:
     field_type = field["type"]
     rules = field.get("validate") or {}
+
+    if isinstance(raw, (dict, list)):
+        return "Erwartet wird ein einzelner Wert."
 
     if field_type == "boolean":
         if not isinstance(raw, bool):

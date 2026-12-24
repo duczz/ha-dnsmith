@@ -17,8 +17,10 @@ from pathlib import Path
 from typing import Any
 
 from .models import CONFIG_VERSION, DnsmithConfig, IPVersion, Record, derive_record_id
+from .redact import mask_url
 from .registry import (
     Provider,
+    ProviderNotFound,
     Registry,
     ValidationProblem,
     _looks_like_hostname,
@@ -109,10 +111,14 @@ class ConfigStore:
 
     @property
     def load_error(self) -> str | None:
-        """Why the configuration is not the one on disk, if it is not."""
+        """Why the configuration is not the one on disk, if it is not.
+
+        Credentials that could not be read count: the records are listed
+        then, but none of them can be updated or saved.
+        """
         with self._lock:
             self._ensure_loaded()
-            return self._load_error
+            return self._load_error or self._secrets.load_error
 
     def _ensure_loaded(self) -> None:
         if not self._loaded:
@@ -128,8 +134,9 @@ class ConfigStore:
         had half happened anyway.
         """
         self._ensure_loaded()
-        if self._load_error:
-            raise ConfigUnreadable(self._load_error)
+        problem = self._load_error or self._secrets.load_error
+        if problem:
+            raise ConfigUnreadable(problem)
 
     def save(self) -> None:
         with self._lock:
@@ -202,7 +209,8 @@ class ConfigStore:
             problems: dict[str, str] = {}
             if not _looks_like_hostname(domain):
                 problems["domain"] = "Das sieht nicht wie ein Hostname aus."
-            if owner not in ("", "@") and not _looks_like_hostname(owner):
+            # "*" is the wildcard record of the zone itself, "*.lab" one below it.
+            if owner not in ("", "@", "*") and not _looks_like_hostname(owner):
                 problems["owner"] = "Das sieht nicht wie ein Hostname aus."
             try:
                 IPVersion(ip_version)
@@ -236,14 +244,17 @@ class ConfigStore:
                 updated_at=now,
             )
 
-            self._config.records.append(record)
             # Secrets first: if the process dies between the two writes, an
             # orphaned secret is harmless, whereas a record whose credentials
             # were never stored would fail on every update with no way to
             # tell why.
             if secret:
                 self._secrets.set_many(record_id, secret)
-            self.save()
+            try:
+                self._save_records([*self._config.records, record])
+            except Exception:
+                self._secrets.restore(record_id, {})
+                raise
 
             return record
 
@@ -266,49 +277,79 @@ class ConfigStore:
         """
         with self._lock:
             self._ensure_writable()
-            record = self.record(record_id)
-            provider = self._registry.get(record.provider_id)
+            # Changed on a copy, which takes the record's place only once it is
+            # on disk. The live record used to be edited first: a full disk
+            # then answered with an error and went on updating with settings
+            # that were gone after the next restart.
+            current = self.record(record_id)
+            record = current.model_copy(deep=True)
+            secrets_before = self._secrets.for_record(record_id)
 
-            if values is not None:
-                known = set(self._secrets.field_names(record_id))
-                values = normalise_values(provider, values)
-                validate_values(provider, values, known_secrets=known, auth_variant=auth_variant)
-                values = apply_defaults(provider, values)
-                plain, secret = split_values(provider, values)
+            try:
+                if values is not None:
+                    # Only here: renaming or pausing a record has to work for
+                    # one whose provider is no longer in the catalogue.
+                    provider = self._registry.get(record.provider_id)
+                    known = set(self._secrets.field_names(record_id))
+                    values = normalise_values(provider, values)
+                    validate_values(
+                        provider, values, known_secrets=known, auth_variant=auth_variant)
+                    values = apply_defaults(provider, values)
+                    plain, secret = split_values(provider, values)
 
-                record.fields = plain
-                if secret:
-                    self._secrets.set_many(record_id, secret)
-                if auth_variant is not None:
-                    self._secrets.forget_fields(
-                        record_id, _stale_variant_fields(provider, auth_variant)
-                    )
-                record.secret_fields = self._secrets.field_names(record_id)
+                    record.fields = plain
+                    if secret:
+                        self._secrets.set_many(record_id, secret)
+                    if auth_variant is not None:
+                        self._secrets.forget_fields(
+                            record_id, _stale_variant_fields(provider, auth_variant)
+                        )
+                    record.secret_fields = self._secrets.field_names(record_id)
 
-            if label is not None:
-                record.label = label
-            if enabled is not None:
-                record.enabled = enabled
+                if label is not None:
+                    record.label = label
+                if enabled is not None:
+                    record.enabled = enabled
 
-            record.updated_at = _now()
-            self.save()
+                record.updated_at = _now()
+                self._save_records([
+                    record if existing.id == record_id else existing
+                    for existing in self._config.records
+                ])
+            except Exception:
+                self._secrets.restore(record_id, secrets_before)
+                raise
             return record
+
+    def _save_records(self, records: list[Record]) -> None:
+        """Make this the list of records, on disk and in memory or in neither."""
+        before = self._config.records
+        self._config.records = records
+        try:
+            self.save()
+        except BaseException:
+            self._config.records = before
+            raise
 
     def delete_record(self, record_id: str) -> Record:
         with self._lock:
             self._ensure_writable()
             record = self.record(record_id)
 
-            self._config.records = [
-                existing for existing in self._config.records if existing.id != record_id
-            ]
             # Config first, credentials second - the mirror image of
             # create_record and for the same reason. If save() fails here,
             # the record is still listed; had the credentials gone first, it
             # would be listed WITHOUT them and fail every update with no way
             # to tell why.
-            self.save()
-            self._secrets.forget(record_id)
+            self._save_records([
+                existing for existing in self._config.records if existing.id != record_id
+            ])
+            try:
+                self._secrets.forget(record_id)
+            except OSError as error:
+                # The record is gone, so this is not a failed deletion. What
+                # is left behind goes at the next start (prune_orphaned_secrets).
+                logger.warning("credentials of a deleted record remain on disk: %s", error)
 
             return record
 
@@ -318,8 +359,13 @@ class ConfigStore:
             _check_durations(changes)
             merged = self._config.settings.model_dump(mode="json")
             merged.update(changes)
-            self._config.settings = type(self._config.settings).model_validate(merged)
-            self.save()
+            before = self._config.settings
+            self._config.settings = type(before).model_validate(merged)
+            try:
+                self.save()
+            except BaseException:
+                self._config.settings = before
+                raise
 
     def prune_orphaned_secrets(self) -> list[str]:
         """Drop credentials no record refers to any more.
@@ -343,17 +389,26 @@ class ConfigStore:
         unset, which is all the UI needs to render the form correctly.
         """
         with self._lock:
-            provider = self._registry.get(record.provider_id)
+            # A provider can be missing: a configuration restored from a newer
+            # version names one this version does not have. One such record
+            # used to take the whole overview down with it, and with that the
+            # only place to see or delete it.
+            try:
+                provider = self._registry.get(record.provider_id)
+            except ProviderNotFound:
+                provider = None
 
+            secret_ids = provider.secret_field_ids() if provider else record.secret_fields
             secrets = {
                 field_id: {"set": self._secrets.has(record.id, field_id)}
-                for field_id in provider.secret_field_ids()
+                for field_id in secret_ids
             }
 
             return {
                 "id": record.id,
                 "provider_id": record.provider_id,
-                "provider_name": provider.name,
+                "provider_name": provider.name if provider else record.provider_id,
+                "provider_missing": provider is None,
                 "label": record.label,
                 "display_name": record.display_name,
                 "domain": record.domain,
@@ -374,6 +429,10 @@ class ConfigStore:
         Without secrets by default. The export is a file that ends up in
         cloud-synced folders and support threads, so the safe shape is the
         default and the complete one is a deliberate act.
+
+        That includes an update URL with its key inside. The URL is a plain
+        field, because the user has to be able to read and correct it, but
+        here the key is masked like any other credential.
         """
         with self._lock:
             self._ensure_loaded()
@@ -384,6 +443,13 @@ class ConfigStore:
                 "settings": self._config.settings.model_dump(mode="json"),
                 "records": [record.model_dump(mode="json") for record in self._config.records],
             }
+
+            if not include_secrets:
+                for item in payload["records"]:
+                    item["fields"] = {
+                        key: mask_url(value) if isinstance(value, str) else value
+                        for key, value in item["fields"].items()
+                    }
 
             if include_secrets:
                 payload["secrets"] = {

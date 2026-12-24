@@ -60,6 +60,8 @@ request:
     Name: '{subdomain}'
     Value: '{ip}'
     Ttl: '{ttl}'
+  omit_if_empty:
+  - Ttl
   success:
     status:
     - 204
@@ -81,6 +83,8 @@ create:
     Name: '{subdomain}'
     Value: '{ip}'
     Ttl: '{ttl}'
+  omit_if_empty:
+  - Ttl
   success:
     status:
     - 201
@@ -104,5 +108,5 @@ fields:
     max: 3600
   help: Sekunden, erlaubt sind 60 bis 3600. Andere Werte lehnt DNSmith ab.
 generated:
-  generated_at: '2026-10-03T10:45:47Z'
+  generated_at: '2026-12-23T17:34:01Z'
   source: src

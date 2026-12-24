@@ -35,16 +35,13 @@ WRITE_HOST = "alidns.aliyuncs.com"
 
 API_VERSION = "2015-01-09"
 
+# The most one page may hold; without it Aliyun returns 20.
+PAGE_SIZE = 500
+MAX_PAGES = 100
+
 
 def update(api: Api, values: dict[str, Any], ctx: Context, *, nonce=None, now=None):
-    listing = _call(api, READ_HOST, values, {
-        "Action": "DescribeDomainRecords",
-        "DomainName": ctx.domain,
-        "RRKeyWord": ctx.owner,
-        "Type": ctx.rrtype,
-    }, nonce=nonce, now=now)
-
-    record = _match(listing, ctx)
+    record = _find(api, values, ctx, nonce=nonce, now=now)
 
     if record is None:
         _call(api, WRITE_HOST, values, {
@@ -69,16 +66,47 @@ def update(api: Api, values: dict[str, Any], ctx: Context, *, nonce=None, now=No
     return succeeded()
 
 
+def _find(api: Api, values: dict[str, Any], ctx: Context, *, nonce, now) -> dict | None:
+    """Look for the record on every page of the listing.
+
+    A search for "a" matches every name with an "a" in it, so the record that
+    is meant can sit on a later page. Taken for missing, it would be created
+    a second time.
+    """
+    for page in range(1, MAX_PAGES + 1):
+        listing = _call(api, READ_HOST, values, {
+            "Action": "DescribeDomainRecords",
+            "DomainName": ctx.domain,
+            "RRKeyWord": ctx.owner,
+            "Type": ctx.rrtype,
+            "PageNumber": str(page),
+            "PageSize": str(PAGE_SIZE),
+        }, nonce=nonce, now=now)
+
+        record = _match(listing, ctx)
+        if record is not None:
+            return record
+        if page * PAGE_SIZE >= int(listing.get("TotalCount") or 0):
+            return None
+
+    raise AdapterError(
+        "provider_response",
+        "Aliyun hat zu viele Treffer für diesen Namen geliefert. "
+        "Der gesuchte Eintrag war nicht dabei.",
+    )
+
+
 def _match(listing: dict, ctx: Context) -> dict | None:
     """The record for this exact name and type.
 
     RRKeyWord is a keyword search, not an equality filter: asking for "home"
     also returns "home-office". Picking the first answer would update the
-    wrong record.
+    wrong record. Host names do not distinguish case, so neither does this.
     """
     records = ((listing.get("DomainRecords") or {}).get("Record")) or []
     for record in records:
-        if record.get("RR") == ctx.owner and record.get("Type") == ctx.rrtype:
+        if (str(record.get("RR") or "").lower() == ctx.owner.lower()
+                and record.get("Type") == ctx.rrtype):
             return record
     return None
 

@@ -30,4 +30,4 @@ Einordnung: Cloud-DNS
 
 ---
 
-Stand: 16.09.2026.
+Stand: 23.12.2026.

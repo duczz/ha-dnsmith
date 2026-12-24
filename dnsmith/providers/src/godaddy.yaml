@@ -1,7 +1,7 @@
 # Quelle fuer providers/godaddy.yaml - von Hand gepflegt.
 # Nach jeder Aenderung: python3 tools/manifest_merge.py
 name: GoDaddy
-description: Großer US-Registrar. Der API-Schlüssel muss ein Production-Key sein, kein Test-Key.
+description: Großer US-Registrar. Neue Zugänge nutzen einen Personal Access Token.
 website: https://www.godaddy.com
 categories:
 - registrar
@@ -17,11 +17,34 @@ capabilities:
 rate_limit:
   note: 20.000 API-Aufrufe im Monat im kostenlosen Kontingent. Eine Minutengrenze nennt GoDaddy nicht
     mehr.
+auth:
+  one_of:
+  - id: pat
+    label: Personal Access Token
+    recommended: true
+    fields:
+    - personal_access_token
+    hint: 'Auf developer.godaddy.com unter „API Tokens“ erzeugen, mit den Rechten domains.domain:read
+      und domains.dns:update.
+
+      '
+  - id: sso_key
+    label: API-Key und Secret (veraltet)
+    deprecated: true
+    fields:
+    - key
+    - secret
+    hint: 'Der alte Weg. GoDaddy hat ihn für Domains abgekündigt („through 2026“). Bestehende Einträge laufen
+      weiter, solange GoDaddy den Key annimmt; danach hier auf den Token umstellen.
+
+      '
 request:
   url: https://api.godaddy.com/v1/domains/{domain}/records/{rrtype}/{owner}
   method: PUT
   auth:
-    mode: header
+  - mode: bearer
+    format: '{personal_access_token}'
+  - mode: header
     header: Authorization
     format: sso-key {key}:{secret}
   headers:
@@ -34,18 +57,19 @@ request:
     status:
     - 200
 fields:
+- id: personal_access_token
+  type: secret
+  label: Personal Access Token
 - id: key
   type: secret
-  label: API-Key
-  required: true
+  label: API-Key (veraltet)
   help: 'Der öffentliche Teil des Schlüsselpaars von developer.godaddy.com — unbedingt ein Production-Key,
     kein Test-Key. Form xxxxxxxx_yyyyyyyy; das Format wird streng geprüft.
 
     '
 - id: secret
   type: secret
-  label: API-Secret
-  required: true
+  label: API-Secret (veraltet)
   help: Das zugehörige Secret von derselben Seite, nicht dein GoDaddy-Passwort.
 notes:
 - API-Zugriff setzt ein GoDaddy-Konto mit mindestens einer aktiven Domain voraus. Scheitert die Verbindung
