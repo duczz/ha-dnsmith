@@ -625,9 +625,9 @@ class TestResolveMode(unittest.TestCase):
         cls.registry = load_registry()
 
     def test_every_existing_provider_resolves_to_its_own_top_level_blocks(self):
-        """The regression the whole feature must not cause: nothing in the
+        """The regression the whole feature must not cause: without a chosen
 
-        catalogue has modes yet, so resolve() must be exactly a mirror of the
+        mode, resolve() must be exactly a mirror of the
         properties it replaces for every one of them, whatever `values` is.
         """
         for provider in self.registry.all():

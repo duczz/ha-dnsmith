@@ -10,6 +10,12 @@ Alle nennenswerten Änderungen an diesem Projekt werden hier festgehalten.
 - **GoDaddy:** Anmeldung mit Personal Access Token. GoDaddy hat das bisherige
   Schlüsselpaar für Domains abgekündigt („through 2026“). Bestehende Einträge
   laufen weiter, solange GoDaddy es annimmt.
+- **Dynu:** Subdomains mit eigenem DNS-Eintrag lassen sich jetzt aktualisieren.
+  Bisher lehnte Dynu sie mit „Zugangsdaten abgelehnt“ ab. Dafür im Eintrag
+  „Subdomain mit eigenem DNS-Eintrag“ wählen; der Eintrag muss bei Dynu schon
+  existieren. Steht bisher der ganze Name im Feld „Domain“, einen neuen Eintrag
+  anlegen und Domain und Subdomain trennen. Bestehende Einträge bleiben
+  unverändert.
 
 ### Entfernt
 - **DNS-O-Matic:** Der Dienst ist abgeschaltet. Ein vorhandener Eintrag wird als

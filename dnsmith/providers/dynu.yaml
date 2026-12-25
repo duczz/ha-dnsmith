@@ -31,7 +31,38 @@ request:
     myipv6: '{ipv6}'
   success:
     vocabulary: dyndns2
+mode_field: mode
+modes:
+  alias:
+    needs_subdomain: true
+    request:
+      url: https://api.dynu.com/nic/update
+      params:
+        username: '{username}'
+        password: '{password}'
+        hostname: '{domain}'
+        alias: '{subdomain}'
+        myip: '{ipv4|''no''}'
+        myipv6: '{ipv6|''no''}'
+      success:
+        vocabulary: dyndns2
 fields:
+- id: mode
+  type: select
+  label: Was wird aktualisiert?
+  default: domain
+  options:
+  - value: domain
+    label: Bei Dynu angelegte Domain
+  - value: alias
+    label: Subdomain mit eigenem DNS-Eintrag
+  help: 'Standard ist der unter "DDNS Services" angelegte Name, z. B. beispiel.ddnsgeek.com. "Subdomain
+    mit eigenem DNS-Eintrag" ist für Namen darunter, z. B. nas.beispiel.ddnsgeek.com: als Domain dann
+    beispiel.ddnsgeek.com eintragen, als Subdomain nas. Der A- oder AAAA-Eintrag muss bei Dynu schon existieren,
+    sonst meldet Dynu Erfolg, ohne etwas zu ändern. Steht bei einem gespeicherten Eintrag der ganze Name
+    im Feld Domain, bitte einen neuen Eintrag anlegen.
+
+    '
 - id: username
   type: text
   label: Benutzername
@@ -52,12 +83,19 @@ fields:
     Sonst leer lassen.
 
     '
+  when:
+    field: mode
+    equals: domain
 notes:
 - 'Wichtig bei Dynu: Die Hauptdomain (z. B. beispiel.ddnsgeek.com) wird über den DDNS-Dienst aktualisiert.
   Falls auf dynu.com unter "Control Panel" → "DDNS Services" → [Domain anklicken] im unteren Abschnitt
   "DNS Records" manuelle A- oder AAAA-Einträge für die Domain existieren (erkennbar am Button "Remove
   DNS Record"), überschreiben diese die dynamische IP. Diese manuellen Records müssen dort einmalig per
   "Remove DNS Record" gelöscht werden, damit Dynu die dynamische IP für die Domain übernimmt.'
+- 'Subdomains ohne eigenen DNS-Eintrag brauchen keinen Eintrag in DNSmith: Ist bei Dynu "Wildcard" aktiv,
+  folgen sie der Hauptdomain.'
+- Dynu meldet auch einen unbekannten Hostnamen als abgelehnte Zugangsdaten. Stimmt das Passwort, dann
+  Domain, Subdomain und die Auswahl "Was wird aktualisiert?" prüfen.
 generated:
-  generated_at: '2026-09-28T05:45:32Z'
+  generated_at: '2026-12-24T17:31:03Z'
   source: src

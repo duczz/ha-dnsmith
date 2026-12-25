@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "dnsmith/hub"))
 
 from dnsmith_hub.adapters.base import AdapterError  # noqa: E402
 from dnsmith_hub.adapters.native import PLACEHOLDER, NativeAdapter  # noqa: E402
+from dnsmith_hub.registry import Registry  # noqa: E402
 
 MANIFESTS = ROOT / "dnsmith/providers"
 
@@ -793,6 +794,54 @@ class TestDynuLegacyGroup(unittest.TestCase):
         params = self._params()
         self.assertNotIn("group", params)
         self.assertNotIn("location", params)
+
+
+class TestDynuAlias(unittest.TestCase):
+    """A subdomain with a DNS record of its own, measured on 2026-12-24.
+
+    Dynu answers its full name with "badauth" and wants the registered domain
+    plus `alias`. It also answers "good" to an alias that matches no record,
+    which is why the alias is only ever sent when the user chose it.
+    """
+
+    def _params(self, mode=None, *, owner="nas", ipv4="203.0.113.7", ipv6=None, **fields):
+        values = {"username": "user", "password": "secret", **fields}
+        if mode is not None:
+            values["mode"] = mode
+        registry = Registry(MANIFESTS)
+        registry.load()
+        request = registry.get("dynu").resolve(values).request
+        domain = "example.ddnsgeek.com"
+        caller = Caller(body="good 203.0.113.7")
+        NativeAdapter(caller=caller).update_declarative(
+            request, values, ipv4=ipv4, ipv6=ipv6, domain=domain, owner=owner,
+            hostname=domain if owner == "@" else f"{owner}.{domain}",
+        )
+        return caller.update["params"]
+
+    def test_the_registered_domain_and_the_alias_go_out_separately(self):
+        params = self._params("alias", owner="a.nas", ipv6="2001:db8::7")
+        self.assertEqual(params, {
+            "username": "user", "password": "secret",
+            "hostname": "example.ddnsgeek.com", "alias": "a.nas",
+            "myip": "203.0.113.7", "myipv6": "2001:db8::7"})
+
+    def test_a_missing_family_is_blocked_rather_than_left_out(self):
+        """Left out, Dynu fills in the address the request came from."""
+        self.assertEqual(self._params("alias")["myipv6"], "no")
+        only_v6 = self._params("alias", ipv4=None, ipv6="2001:db8::7")
+        self.assertEqual((only_v6["myip"], only_v6["myipv6"]), ("no", "2001:db8::7"))
+
+    def test_a_leftover_group_is_not_sent(self):
+        """With a group Dynu ignores the hostname."""
+        self.assertNotIn("group", self._params("alias", group="work"))
+
+    def test_records_without_the_choice_send_what_they_always_sent(self):
+        for mode in (None, "", "domain"):
+            with self.subTest(mode=mode):
+                self.assertEqual(self._params(mode), {
+                    "username": "user", "password": "secret",
+                    "hostname": "nas.example.ddnsgeek.com", "myip": "203.0.113.7"})
 
 
 if __name__ == "__main__":

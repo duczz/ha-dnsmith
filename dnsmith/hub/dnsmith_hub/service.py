@@ -224,9 +224,11 @@ class Service:
             if existing is None or existing.provider_id != provider.id:
                 record_id = None
 
+        owner = strip_root_dot(payload.get("owner", "@"))
         known = set(self.secrets.field_names(record_id)) if record_id else set()
         validate_values(
-            provider, values, known_secrets=known, auth_variant=payload.get("auth_variant")
+            provider, values, known_secrets=known, auth_variant=payload.get("auth_variant"),
+            owner=owner,
         )
 
         plain, secret = split_values(provider, values)
@@ -239,7 +241,6 @@ class Service:
                 if field_id in allowed and not secret.get(field_id):
                     secret[field_id] = stored
 
-        owner = strip_root_dot(payload.get("owner", "@"))
         domain = strip_root_dot(payload.get("domain", ""))
 
         # Same resolve() the scheduler uses for the real update, so a probe

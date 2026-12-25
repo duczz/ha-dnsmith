@@ -552,14 +552,25 @@ def validate_values(
     *,
     known_secrets: set[str] | None = None,
     auth_variant: str | None = None,
+    owner: str | None = None,
 ) -> None:
     """Check submitted values against the manifest, or raise ValidationProblem.
 
     `known_secrets` names secret fields that are already stored, so an edit
-    form may leave them blank without the record becoming invalid.
+    form may leave them blank without the record becoming invalid. `owner` is
+    the record's subdomain, which a mode may insist on; None leaves that
+    unchecked.
     """
     known_secrets = known_secrets or set()
     problems: dict[str, str] = {}
+
+    mode = provider.modes.get(str(values.get(provider.mode_field or "") or ""), {})
+    if mode.get("needs_subdomain") and owner is not None and (
+            owner in ("", "@") or owner.startswith("*")):
+        # On the choice, not on the owner: that is the field that can still be
+        # changed when editing, and the one the form shows a problem at.
+        problems[provider.mode_field] = (
+            "Diese Auswahl braucht eine bestimmte Subdomain, „@“ und „*“ gehen hier nicht.")
 
     declared = {field["id"] for field in provider.fields}
     for field_id in values:

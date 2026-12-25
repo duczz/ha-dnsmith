@@ -146,7 +146,7 @@ request:
     vocabulary: dyndns2
 ```
 
-Das ist der vollständige Dynu-Anbieter. Kein Python dazu.
+Mehr als diesen Aufruf und die Formularfelder braucht Dynu im Normalfall nicht. Kein Python dazu.
 
 Elf der 64 brauchen ein Modul, weil ihre API etwas verlangt, das sich nicht
 als ein Aufruf hinschreiben lässt — eine Sitzung, eine Signatur, ein Warten auf

@@ -293,6 +293,34 @@ class TestNames(test_hub.HubTestCase):
             self.create("example.com", ".")
 
 
+class TestAModeThatNeedsASubdomain(test_hub.HubTestCase):
+    """Dynu's alias mode without a subdomain would update the domain itself."""
+
+    def payload(self, owner, mode="alias"):
+        return {"provider_id": "dynu", "domain": "example.ddnsgeek.com", "owner": owner,
+                "ip_version": "ipv4",
+                "values": {"mode": mode, "username": "user", "password": "secret-password"}}
+
+    def test_it_is_refused_on_saving_and_on_checking(self):
+        for owner in ("", "@", "*", "*.lab"):
+            for call in (self.service.create_record,
+                         lambda payload: self.service.probe(payload, "dry_run")):
+                with self.subTest(owner=owner), self.assertRaises(ValidationProblem) as caught:
+                    call(self.payload(owner))
+                self.assertEqual(set(caught.exception.problems), {"mode"})
+        self.assertEqual(self.store.records(), [])
+
+    def test_switching_an_existing_record_is_refused_too(self):
+        record = self.service.create_record(self.payload("@", "domain"))
+        with self.assertRaises(ValidationProblem):
+            self.service.update_record(record.id, {"values": {"mode": "alias", "username": "user"}})
+        self.assertEqual(self.store.record(record.id).fields["mode"], "domain")
+
+    def test_a_named_subdomain_may_use_it(self):
+        record = self.service.create_record(self.payload("nas"))
+        self.assertEqual(record.fields["mode"], "alias")
+
+
 class TestAFailedSaveChangesNothing(test_hub.HubTestCase):
     """The disk is full. What was reported as an error must not have happened."""
 

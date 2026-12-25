@@ -319,6 +319,11 @@
           },
           "bindings": {
             "$ref": "#/$defs/bindings"
+          },
+          "needs_subdomain": {
+            "description": "This mode updates one named subdomain, so a record for the domain itself (\"@\") or for a wildcard cannot use it. Refused when saving, because leaving the subdomain out would quietly update the domain instead.",
+            "type": "boolean",
+            "default": false
           }
         }
       },

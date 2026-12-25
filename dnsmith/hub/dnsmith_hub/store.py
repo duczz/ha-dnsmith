@@ -220,7 +220,7 @@ class ConfigStore:
                 raise ValidationProblem(problems)
 
             values = normalise_values(provider, values)
-            validate_values(provider, values, auth_variant=auth_variant)
+            validate_values(provider, values, auth_variant=auth_variant, owner=owner)
             values = apply_defaults(provider, values)
             plain, secret = split_values(provider, values)
 
@@ -293,7 +293,8 @@ class ConfigStore:
                     known = set(self._secrets.field_names(record_id))
                     values = normalise_values(provider, values)
                     validate_values(
-                        provider, values, known_secrets=known, auth_variant=auth_variant)
+                        provider, values, known_secrets=known, auth_variant=auth_variant,
+                        owner=record.owner)
                     values = apply_defaults(provider, values)
                     plain, secret = split_values(provider, values)
 
