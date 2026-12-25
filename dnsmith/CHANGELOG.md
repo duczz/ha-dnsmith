@@ -2,7 +2,7 @@
 
 Alle nennenswerten Änderungen an diesem Projekt werden hier festgehalten.
 
-## [Unveröffentlicht]
+## [0.1.7] - 2026-12-25
 
 ### Neu
 - **Wildcard für die ganze Domain:** Als Subdomain ist jetzt `*` möglich,
