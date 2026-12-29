@@ -31,6 +31,8 @@ Hub** — einmal installieren, Anbieter aus einer Liste wählen, Zugangsdaten
 eintragen, fertig. Beliebig viele Einträge über beliebig viele Anbieter, alles
 über die Oberfläche, keine YAML-Datei.
 
+<p align="center">🚀 <a href="#installation">Installation</a> · ⚙️ <a href="https://github.com/duczz/ha-dnsmith/blob/main/dnsmith/DOCS.md">Configuration</a> · 🌐 <a href="https://github.com/duczz/ha-dnsmith/tree/main/docs/providers">Providers</a> · 📜 <a href="https://github.com/duczz/ha-dnsmith/blob/main/dnsmith/CHANGELOG.md">Changelog</a></p>
+
 > **Stand:** läuft, der Katalog umfasst 64 Anbieter. Auf
 > echter Hardware erprobt sind die einfachen Anbieter; die Signatur- und
 > Zwei-Schritt-APIs sind gegen aufgezeichnete Antworten getestet, nicht gegen
@@ -90,6 +92,8 @@ Die App kommt als fertiges Image von ghcr.io — auf deinem Gerät wird nichts
 gebaut.
 
 ---
+
+<a id="installation"></a>
 
 ## 📦 Installation
 
